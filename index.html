@@ -1770,7 +1770,7 @@ if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && windo
   const GOOGLE_CLIENT_ID = '950777928615-421ul9sjo2njcrid513t5hv80d5ue8af.apps.googleusercontent.com';
   const GOOGLE_APP_ID    = GOOGLE_CLIENT_ID.split('-')[0]; // numéro du projet Google Cloud
 </script>
-<!script defer src="https://apis.google.com/js/api.js" onload="_gapiLoaded()"></script>
+<script defer src="https://apis.google.com/js/api.js" onload="_gapiLoaded()"></script>
 <script defer src="https://accounts.google.com/gsi/client" onload="_gisLoaded()"></script>
 <style id="ic-design">
 /* ═══════════ REFONTE VISUELLE — épurée, professionnelle, conviviale ═══════════ */
@@ -2221,7 +2221,7 @@ function _gisLoaded() {
   }
   _gisTokenClient = google.accounts.oauth2.initTokenClient({
     client_id: GOOGLE_CLIENT_ID,
-     scope: 'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile'
+     scope: 'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile',
     callback: '', // défini dynamiquement à chaque appel
     error_callback: (e) => {
       clearTimeout(_driveWatch);
