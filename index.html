@@ -2565,20 +2565,22 @@ function _showDriveBrowserModal() {
   document.body.appendChild(modal);
   document.body.style.overflow = 'hidden';
 
-  document.getElementById('dbm-confirm').onclick = function() {
-  document.body.style.overflow = '';
-  _confirmDriveBrowserSelection();
-};
-document.getElementById('dbm-select-all').onclick = function() {
-  _selectAllInCurrentFolder();
-};
+  document.getElementById('dbm-close').onclick = function() {
+    document.body.style.overflow = '';
+    _closeDriveBrowser();
   };
+
   document.getElementById('dbm-confirm').onclick = function() {
-   document.getElementById('dbm-select-all').onclick = function() {
-  _selectAllInCurrentFolder();
-};
     document.body.style.overflow = '';
     _confirmDriveBrowserSelection();
+  };
+
+  document.getElementById('dbm-select-all').onclick = function() {
+    _selectAllInCurrentFolder();
+  };
+
+  document.getElementById('dbm-list').onclick = function(e) {
+    if (typeof _onDriveRowClick === 'function') _onDriveRowClick(e);
   };
   document.getElementById('dbm-list').onclick = function(e) {
     if (typeof _onDriveRowClick === 'function') _onDriveRowClick(e);
