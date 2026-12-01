@@ -2009,6 +2009,10 @@ select.contrib-select,#screen-admin select{appearance:auto}
   </div>
 
   <div class="type-grid" id="type-grid"></div>
+ <button type="button" id="student-suggest-btn" onclick="openStudentSuggestion()"
+    style="width:100%;margin:16px 0 8px;padding:14px 16px;border-radius:14px;border:1.5px solid #c7d2fe;background:#eef2ff;color:#4338ca;font-family:'Outfit',sans-serif;font-size:1rem;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px">
+    💡 Suggestions / remarques des élèves
+  </button>
 </div>
 
 <!-- ═══════════════════════════════════════
@@ -3890,7 +3894,74 @@ function openContent(type) {
     { label, active:true }
   ], { icon, kind: type });
 }
+function openStudentSuggestion() {
+  var old = document.getElementById('student-suggest-modal');
+  if (old) old.remove();
 
+  var cls = (typeof CLASSES !== 'undefined' && CLASSES.find) ? (CLASSES.find(function(c){ return c.id === currentClass; }) || {}) : {};
+  var subj = (typeof SUBJECTS !== 'undefined' && SUBJECTS[currentSubject]) ? SUBJECTS[currentSubject] : { name: currentSubject || '' };
+
+  var modal = document.createElement('div');
+  modal.id = 'student-suggest-modal';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:10050;display:flex;align-items:flex-end;justify-content:center;padding:12px';
+  modal.innerHTML =
+    '<div style="background:#fff;width:100%;max-width:480px;border-radius:18px 18px 0 0;padding:20px 18px calc(18px + env(safe-area-inset-bottom,0));max-height:90vh;overflow:auto">' +
+      '<div style="font-weight:800;font-size:1.15rem;margin-bottom:4px">💡 Suggestion élève</div>' +
+      '<p style="color:#64748b;font-size:.9rem;margin:0 0 12px">Classe : <b>' + (cls.name || '') + '</b> · Matière : <b>' + (subj.name || '') + '</b></p>' +
+      '<label style="font-size:.8rem;font-weight:600;color:#334155">Ton prénom ou pseudo (facultatif)</label>' +
+      '<input id="sug-name" type="text" placeholder="Ex: Awa" style="width:100%;margin:6px 0 12px;padding:12px;border:1px solid #e2e8f0;border-radius:12px;font-size:1rem">' +
+      '<label style="font-size:.8rem;font-weight:600;color:#334155">Ta remarque ou idée d’amélioration</label>' +
+      '<textarea id="sug-text" rows="4" placeholder="Ex: Ajouter plus d’exercices corrigés…" style="width:100%;margin:6px 0 14px;padding:12px;border:1px solid #e2e8f0;border-radius:12px;font-size:1rem;resize:vertical"></textarea>' +
+      '<div style="display:flex;gap:10px">' +
+        '<button type="button" onclick="document.getElementById(\'student-suggest-modal\').remove()" style="flex:1;padding:14px;border-radius:12px;border:1px solid #e2e8f0;background:#fff;font-weight:700;cursor:pointer">Annuler</button>' +
+        '<button type="button" onclick="submitStudentSuggestion()" style="flex:1;padding:14px;border-radius:12px;border:none;background:#4f46e5;color:#fff;font-weight:700;cursor:pointer">Envoyer</button>' +
+      '</div>' +
+    '</div>';
+  document.body.appendChild(modal);
+  modal.addEventListener('click', function(e) {
+    if (e.target === modal) modal.remove();
+  });
+}
+
+async function submitStudentSuggestion() {
+  var textEl = document.getElementById('sug-text');
+  var nameEl = document.getElementById('sug-name');
+  var text = textEl ? textEl.value.trim() : '';
+  var name = nameEl ? nameEl.value.trim() : '';
+  if (!text) {
+    showToast('Écris ta suggestion avant d’envoyer.');
+    return;
+  }
+  var entry = {
+    id: 'sug_' + Date.now(),
+    classId: currentClass || '',
+    subjectId: currentSubject || '',
+    name: name || 'Anonyme',
+    text: text,
+    createdAt: new Date().toISOString(),
+    status: 'new'
+  };
+  try {
+    var list = [];
+    try {
+      var doc = await _nxGetDoc('suggestions');
+      if (doc.exists && doc.data().payload) list = JSON.parse(doc.data().payload);
+    } catch (e) {}
+    list.unshift(entry);
+    if (typeof db !== 'undefined' && db.collection) {
+      await db.collection('infoclasse').doc('suggestions').set({ payload: JSON.stringify(list) });
+    } else {
+      // secours local
+      localStorage.setItem('nexora_suggestions', JSON.stringify(list));
+    }
+    showToast('✅ Merci ! Ta suggestion a été envoyée.');
+    var m = document.getElementById('student-suggest-modal');
+    if (m) m.remove();
+  } catch (e) {
+    console.error(e);
+    showToast('❌ Impossible d’envoyer. Réessaie plus tard.');
+  }
+}
 function _showFileList(title, sub, files, breadcrumb, meta) {
   document.getElementById('files-title').textContent = title;
   document.getElementById('files-sub').textContent   = sub;
@@ -3923,7 +3994,10 @@ function _showFileList(title, sub, files, breadcrumb, meta) {
   if (files.length === 0) {
     list.innerHTML = `<div class="empty-state" style="background:rgba(255,255,255,.7);border-radius:16px;padding:36px 20px"><div class="empty-icon">📭</div><p>Aucun fichier disponible pour l'instant.<br><span style="font-size:.75rem">Reviens plus tard ou contribue !</span></p></div>`;
   } else {
-    list.innerHTML = files.map((f, i) => _fileItemHTML(f, i)).join('');
+    const sorted = files.slice().sort(function(a, b) {
+      return String(a.name || '').localeCompare(String(b.name || ''), 'fr', { sensitivity: 'base' });
+    });
+    list.innerHTML = sorted.map(function(f, i) { return _fileItemHTML(f, i); }).join('');
   }
   updateBreadcrumb(breadcrumb);
   showScreen('screen-files');
