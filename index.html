@@ -2527,15 +2527,23 @@ function _selectAllInCurrentFolder() {
     showToast('Aucun fichier dans ce dossier.');
     return;
   }
+  var added = 0;
   _dbCurrentItems.forEach(function(item) {
     if (item.mimeType !== 'application/vnd.google-apps.folder') {
-      _dbSelection.set(item.id, item);
+      if (!_dbSelection.has(item.id)) {
+        _dbSelection.set(item.id, item);
+        added++;
+      }
     }
   });
   _renderDriveList(_dbCurrentItems);
   var countEl = document.getElementById('dbm-count');
   if (countEl) countEl.textContent = _dbSelection.size + ' sélectionné(s)';
-  showToast('Fichiers du dossier sélectionnés.');
+  if (added === 0) {
+    showToast('Tous les fichiers de ce dossier étaient déjà sélectionnés.');
+  } else {
+    showToast(added + ' fichier(s) ajouté(s).');
+  }
 }
 function _showDriveBrowserModal() {
   var old = document.getElementById('drive-browser-modal');
