@@ -4026,34 +4026,40 @@ function _fileItemHTML(f, idx) {
 // ══════════════════════════════════════
 //  FILE OPEN & DOWNLOAD
 // ══════════════════════════════════════
+function _driveIdFromLink(link) {
+  if (!link) return null;
+  var patterns = [
+    /\/file\/d\/([a-zA-Z0-9_-]+)/,
+    /[?&]id=([a-zA-Z0-9_-]+)/,
+    /\/d\/([a-zA-Z0-9_-]+)/
+  ];
+  for (var i = 0; i < patterns.length; i++) {
+    var m = String(link).match(patterns[i]);
+    if (m) return m[1];
+  }
+  return null;
+}
+
 function openFile(encodedLink) {
-  const link = decodeURIComponent(encodedLink);
+  var link = decodeURIComponent(encodedLink);
   if (!link || link === '#') { showToast('🔗 Lien pas encore configuré'); return; }
-  window.open(link, '_blank');
+  var id = _driveIdFromLink(link);
+  if (id) {
+    window.open('https://drive.google.com/file/d/' + id + '/view?usp=sharing', '_blank');
+  } else {
+    window.open(link, '_blank');
+  }
 }
 
 function downloadFile(encodedLink) {
-  const link = decodeURIComponent(encodedLink);
+  var link = decodeURIComponent(encodedLink);
   if (!link || link === '#') { showToast('🔗 Lien pas encore configuré'); return; }
-
-  // Extract Google Drive file ID from any Drive URL format
-  const patterns = [
-    /\/file\/d\/([a-zA-Z0-9_-]+)/,   // /file/d/ID
-    /id=([a-zA-Z0-9_-]+)/,            // ?id=ID
-    /\/d\/([a-zA-Z0-9_-]+)\//,        // /d/ID/
-  ];
-  let fileId = null;
-  for (const p of patterns) {
-    const m = link.match(p);
-    if (m) { fileId = m[1]; break; }
-  }
-
-  if (fileId) {
-    // Direct download URL — opens in new tab, browser handles the download
-    window.open('https://drive.google.com/uc?export=download&id=' + fileId, '_blank');
+  var id = _driveIdFromLink(link);
+  if (id) {
+    // format de téléchargement public
+    window.open('https://drive.google.com/uc?export=download&id=' + id, '_blank');
     showToast('⬇ Téléchargement lancé…');
   } else {
-    // Not a Drive link — open directly
     window.open(link, '_blank');
     showToast('↗ Ouverture du fichier…');
   }
