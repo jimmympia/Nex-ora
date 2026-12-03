@@ -4200,7 +4200,137 @@ function adminLogin() {
 // ══════════════════════════════════════
 //  ADMIN — PANEL (list of classes)
 // ══════════════════════════════════════
-async function _showAdminPanel() {
+function _extractDriveIdFromLink(link) {
+  if (!link) return null;
+  var patterns = [
+    /\/file\/d\/([a-zA-Z0-9_-]+)/,
+    /[?&]id=([a-zA-Z0-9_-]+)/,
+    /\/d\/([a-zA-Z0-9_-]+)/,
+    /\/open\?id=([a-zA-Z0-9_-]+)/
+  ];
+  for (var i = 0; i < patterns.length; i++) {
+    var m = String(link).match(patterns[i]);
+    if (m) return m[1];
+  }
+  return null;
+}
+
+function _collectAllDriveFilesFromContent() {
+  var out = [];
+  var seen = new Set();
+
+  function pushFile(f) {
+    if (!f || !f.link) return;
+    var id = _extractDriveIdFromLink(f.link);
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    out.push({ id: id, name: f.name || id, link: f.link });
+  }
+
+  function walk(node) {
+    if (!node) return;
+    if (Array.isArray(node)) {
+      node.forEach(pushFile);
+      return;
+    }
+    if (typeof node === 'object') {
+      Object.keys(node).forEach(function(k) {
+        // ignorer les QCM (structure différente)
+        if (k === 'qcm') return;
+        walk(node[k]);
+      });
+    }
+  }
+
+  if (typeof CONTENT !== 'undefined' && CONTENT) {
+    Object.keys(CONTENT).forEach(function(classId) {
+      walk(CONTENT[classId]);
+    });
+  }
+  return out;
+}
+
+async function adminReshareAllFiles() {
+  var btn = document.getElementById('admin-reshare-btn');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ Connexion Google…';
+  }
+
+  // 1) S'assurer d'avoir un token Google avec droit de partage
+  function ensureTokenThenRun() {
+    if (_driveAccessToken && Date.now() < (_driveTokenExpiresAt || 0)) {
+      return runReshare(_driveAccessToken);
+    }
+    if (!_gisReady || !_gisTokenClient) {
+      showToast('Google n’est pas encore chargé. Réessaie dans 3 secondes.');
+      if (btn) { btn.disabled = false; btn.textContent = '🔓 Re-partager tous les fichiers (accès élèves sans email)'; }
+      return;
+    }
+    _gisTokenClient.callback = function(resp) {
+      if (resp.error || !resp.access_token) {
+        showToast('❌ Autorisation Google refusée ou échouée.');
+        if (btn) { btn.disabled = false; btn.textContent = '🔓 Re-partager tous les fichiers (accès élèves sans email)'; }
+        return;
+      }
+      _driveAccessToken = resp.access_token;
+      _driveTokenExpiresAt = Date.now() + Math.max(60, Number(resp.expires_in || 3600) - 60) * 1000;
+      try { if (window.gapi && gapi.client) gapi.client.setToken({ access_token: resp.access_token }); } catch (e) {}
+      runReshare(resp.access_token);
+    };
+    try {
+      _gisTokenClient.requestAccessToken({ prompt: _driveAccessToken ? '' : 'consent' });
+    } catch (e) {
+      showToast('❌ Impossible d’ouvrir la fenêtre Google.');
+      if (btn) { btn.disabled = false; btn.textContent = '🔓 Re-partager tous les fichiers (accès élèves sans email)'; }
+    }
+  }
+
+  async function runReshare(token) {
+    _driveAccessToken = token;
+    var files = _collectAllDriveFilesFromContent();
+    if (!files.length) {
+      showToast('Aucun lien Google Drive trouvé dans le contenu.');
+      if (btn) { btn.disabled = false; btn.textContent = '🔓 Re-partager tous les fichiers (accès élèves sans email)'; }
+      return;
+    }
+
+    if (btn) btn.textContent = '⏳ Partage 0/' + files.length + '…';
+
+    var ok = 0, fail = 0;
+    var failedNames = [];
+
+    for (var i = 0; i < files.length; i++) {
+      if (btn) btn.textContent = '⏳ Partage ' + (i + 1) + '/' + files.length + '…';
+      var success = await _driveShareAnyone(files[i].id);
+      if (success) ok++;
+      else {
+        fail++;
+        if (failedNames.length < 12) failedNames.push(files[i].name);
+      }
+      // petite pause pour éviter les limites Google
+      await new Promise(function(r) { setTimeout(r, 120); });
+    }
+
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '🔓 Re-partager tous les fichiers (accès élèves sans email)';
+    }
+
+    if (fail === 0) {
+      showToast('✅ ' + ok + ' fichier(s) partagé(s). Les élèves n’ont plus besoin d’email.');
+    } else {
+      showToast('⚠️ ' + ok + ' OK, ' + fail + ' échec(s). Vérifie le scope drive.file et les droits des fichiers.');
+      if (failedNames.length) {
+        alert('Fichiers non partagés (exemples) :\n- ' + failedNames.join('\n- ') +
+          '\n\nVérifie que le scope OAuth contient drive.file, puis reconnecte Google.');
+      }
+    }
+  }
+
+  ensureTokenThenRun();
+}
+ async function _showAdminPanel() {
   await loadSavedContent();
   await refreshContribBadge();
   const panel = document.getElementById('admin-panel-view');
@@ -4237,6 +4367,11 @@ async function _showAdminPanel() {
       <button onclick="_showAdminContribs()" style="width:100%;padding:12px;border-radius:12px;border:1px solid rgba(255,192,120,.25);background:rgba(255,192,120,.07);color:var(--accent3);font-weight:700;font-size:.85rem;cursor:pointer;font-family:Syne,sans-serif;display:flex;align-items:center;justify-content:center;gap:8px">
         🤝 Voir les contributions<span class="contrib-badge" id="admin-contrib-badge" style="display:none">0</span>
       </button>
+      <button type="button" id="admin-reshare-btn" onclick="adminReshareAllFiles()"
+  style="width:100%;padding:12px;border-radius:12px;border:1.5px solid rgba(34,197,94,.4);background:rgba(34,197,94,.1);color:#15803d;font-weight:700;font-size:.85rem;cursor:pointer;font-family:Syne,sans-serif;margin-top:8px">
+  🔓 Re-partager tous les fichiers (accès élèves sans email)
+<div class="admin-note" style="margin-top:12px">
+</button>
     </div>
     <div class="admin-note" style="margin-top:12px">
       <strong>💡 Organisation :</strong><br>
