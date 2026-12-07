@@ -1899,6 +1899,72 @@ select.contrib-select,#screen-admin select{appearance:auto}
 
 @media(max-width:420px){.header-right .hr-label{display:none}}
 </style>
+
+<style id="nx-buttons">
+/* ═══════════ NEXORA — BOUTONS UNIFIÉS ═══════════
+   Un seul langage : indigo, coins 12–14px, hauteur tactile ≥ 44px, texte Outfit.
+   Aucun « saut » au toucher (les effets :hover déplaçaient les boutons sur mobile). */
+:root{--nx-btn-h:48px;--nx-btn-r:14px;--nx-ring:0 0 0 3px rgba(79,70,229,.35)}
+button,.dl-btn,.back-btn,.home-btn,.cycle-tab,.nav-item,.drive-btn{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+button:focus-visible,.dl-btn:focus-visible,.back-btn:focus-visible,.home-btn:focus-visible,.cycle-tab:focus-visible,.nav-item:focus-visible{outline:none;box-shadow:var(--nx-ring)!important}
+
+/* Plus de décalage au survol / au toucher */
+.cycle-tab:hover,.cycle-tab.active,
+.dl-btn:hover,.back-btn:hover,.home-btn:hover,
+.class-nav-bar .back-btn:hover,.class-nav-bar .home-btn:hover{transform:none!important}
+.nav-item:hover .nav-icon{transform:none!important}
+.cycle-tab:active,.dl-btn:active,.back-btn:active,.home-btn:active,.nav-item:active{transform:scale(.96)!important}
+
+/* En-tête : thème + partager à la même hauteur */
+#theme-toggle,#share-btn{height:44px;min-height:44px;box-sizing:border-box}
+#theme-toggle{width:44px;padding:0;font-size:1.2rem;line-height:1}
+#share-btn{padding:0 16px;white-space:nowrap}
+
+/* Onglets de niveau : même hauteur, texte centré, pas de déformation */
+.cycle-tab{display:inline-flex!important;align-items:center;justify-content:center;flex:0 0 auto!important;height:44px;min-height:44px;padding:0 18px!important;line-height:1!important;box-sizing:border-box;box-shadow:none!important;cursor:pointer}
+.cycle-tab.active,.cycle-tab:hover.active{box-shadow:0 4px 12px rgba(79,70,229,.28)!important}
+.cycle-tabs{align-items:center;padding-top:4px!important}
+
+/* Retour / accueil : carrés centrés, même taille partout */
+.back-btn,.home-btn{display:flex!important;align-items:center;justify-content:center;flex:0 0 44px;width:44px!important;height:44px!important;font-size:1.1rem!important;line-height:1;cursor:pointer;user-select:none;box-sizing:border-box}
+
+/* Boutons principaux */
+.qcm-submit,.btn-login,.contrib-btn,.btn-retry{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:var(--nx-btn-h)!important;padding:0 18px;border-radius:var(--nx-btn-r)!important;font-family:'Outfit',sans-serif!important;font-size:1rem!important;font-weight:700!important;cursor:pointer;box-sizing:border-box}
+.qcm-submit,.btn-login,.contrib-btn{background:var(--g-primary)!important;color:#fff!important;border:0!important;box-shadow:0 6px 16px rgba(79,70,229,.25)!important}
+.contrib-btn{margin-top:14px}
+.qcm-submit:active,.btn-login:active,.contrib-btn:active{background:var(--g-primary-d)!important;box-shadow:none!important}
+/* « Réessayer » : bouton secondaire (il était rempli comme le principal) */
+.btn-retry{background:#fff!important;color:var(--g-primary)!important;border:1.5px solid var(--g-primary)!important;box-shadow:none!important}
+
+/* Boutons secondaires */
+.drive-btn,#student-suggest-btn{min-height:var(--nx-btn-h)!important;border-radius:var(--nx-btn-r)!important;font-family:'Outfit',sans-serif!important;font-size:1rem!important;font-weight:700!important;box-sizing:border-box}
+.contrib-form button[onclick^="_openManualDriveHelp"]{background:#fff!important;border:1.5px dashed #a5b4fc!important;color:#4338ca!important;margin-top:0!important;box-shadow:none!important}
+.contrib-form button[onclick^="_cfAddBatchRow"]{display:flex!important;align-items:center;justify-content:center;min-height:44px;border-radius:12px!important;border:1.5px dashed #a5b4fc!important;background:#fff!important;color:#4338ca!important;font-family:'Outfit',sans-serif!important;font-size:.92rem!important;font-weight:700!important;padding:0 14px!important}
+
+/* Petits boutons (admin) */
+.btn-sm,.btn-add,.btn-edit{display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:40px;border:0;cursor:pointer;box-sizing:border-box}
+.btn-add{background:var(--g-soft)!important;color:var(--g-primary)!important;font-weight:700!important}
+.btn-edit{background:#f1f5f9!important;color:#475569!important}
+
+/* ── Actions d'un fichier : libellés lisibles, 2 colonnes, plus de débordement ── */
+.file-item{flex-wrap:wrap!important;row-gap:12px}
+.file-item .file-info{flex:1 1 0;min-width:0}
+.file-actions{flex:0 0 100%;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.file-actions .dl-btn{width:auto!important;height:auto!important;min-height:46px;padding:0 10px;display:flex!important;align-items:center;justify-content:center;gap:7px;border-radius:12px!important;font-family:'Outfit',sans-serif!important;font-size:.9rem!important;font-weight:700;line-height:1.1;white-space:nowrap;box-sizing:border-box;box-shadow:none!important}
+.file-actions .dl-btn .ic{font-size:1.05rem;line-height:1}
+.file-actions .dl-btn-ai{background:var(--g-soft)!important;border:1px solid #c7d2fe!important;color:#4338ca!important}
+.file-actions .dl-btn-green{background:var(--g-primary)!important;border-color:var(--g-primary)!important;color:#fff!important}
+
+/* Fenêtres (Drive, suggestions, résumé / correction IA) : même palette indigo */
+#dah-manual,#dah-close,#drive-share-warn button,#student-suggest-modal button,#nexora-ai-modal button,#dbm-close,#dbm-select-all,#dbm-confirm{font-family:'Outfit',sans-serif!important;min-height:48px;border-radius:var(--nx-btn-r)!important;box-sizing:border-box}
+#dah-manual{background:var(--g-primary)!important}
+#dah-close{border:1.5px solid #c7d2fe!important;color:#4338ca!important}
+#nexora-ai-modal button:not(#ai-sum-go):not(#ai-corr-go){min-width:44px;min-height:44px}
+
+/* Navigation du bas : zone tactile régulière */
+.nav-item{justify-content:center;gap:3px;cursor:pointer}
+</style>
+
 </head>
 <body>
 
@@ -4114,12 +4180,11 @@ function _fileItemHTML(f, idx) {
       <h4>${f.name} ${tag}</h4>
       <p>${f.size}</p>
     </div>
-    <div style="display:flex;gap:6px;flex-shrink:0">
-      <button class="dl-btn" onclick="openFile('${enc}','${encN}')" title="Ouvrir">↗</button>
-      <button class="dl-btn" onclick="openFile('\( {enc}',' \){encN}')" title="Ouvrir">↗</button>
-      <button class="dl-btn dl-btn-green" onclick="downloadFile('${enc}')" title="Télécharger">⬇</button>
-      <button class="dl-btn" onclick="openCourseSummaryAI(decodeURIComponent('${encN}'))" title="Résumé IA">📝</button>
-      <button class="dl-btn" onclick="openExamCorrectionAI(decodeURIComponent('${encN}'))" title="Correction IA">🤖</button>
+    <div class="file-actions">
+      <button type="button" class="dl-btn" onclick="openFile('${enc}','${encN}')" title="Ouvrir"><span class="ic">↗</span>Ouvrir</button>
+      <button type="button" class="dl-btn dl-btn-green" onclick="downloadFile('${enc}')" title="Télécharger"><span class="ic">⬇</span>Télécharger</button>
+      <button type="button" class="dl-btn dl-btn-ai" onclick="openCourseSummaryAI(decodeURIComponent('${encN}'))" title="Résumé IA"><span class="ic">📝</span>Résumé IA</button>
+      <button type="button" class="dl-btn dl-btn-ai" onclick="openExamCorrectionAI(decodeURIComponent('${encN}'))" title="Correction IA"><span class="ic">🤖</span>Correction IA</button>
     </div>
   </div>`;
 }
@@ -4210,9 +4275,9 @@ function handleSearch(query) {
         <h4>${r.file.name}</h4>
         <p>${r.cls.name} · ${r.type} · ${r.file.size}</p>
       </div>
-      <div style="display:flex;gap:6px;flex-shrink:0">
-        <button class="dl-btn" onclick="openFile('${enc}')" title="Ouvrir">↗</button>
-        <button class="dl-btn dl-btn-green" onclick="downloadFile('${enc}')" title="Télécharger">⬇</button>
+      <div class="file-actions">
+        <button type="button" class="dl-btn" onclick="openFile('${enc}','${encN}')" title="Ouvrir"><span class="ic">↗</span>Ouvrir</button>
+        <button type="button" class="dl-btn dl-btn-green" onclick="downloadFile('${enc}')" title="Télécharger"><span class="ic">⬇</span>Télécharger</button>
       </div>
     </div>`;
   }).join('');
@@ -5060,7 +5125,7 @@ function _adminFilesSection(files) {
       <div class="file-item" style="margin-bottom:8px">
         <div class="file-icon pdf">📄</div>
         <div class="file-info"><h4>${f.name}</h4><p>${f.size}</p></div>
-        <button style="background:rgba(255,107,74,.12);color:var(--accent2);border:none;cursor:pointer;padding:7px 11px;border-radius:7px;font-size:.8rem" onclick="_adminDeleteFile(${i})">🗑</button>
+        <button type="button" class="btn-sm" style="background:rgba(239,68,68,.12)!important;color:#dc2626!important" onclick="_adminDeleteFile(${i})" aria-label="Supprimer">🗑</button>
       </div>`).join('');
 
   return `
