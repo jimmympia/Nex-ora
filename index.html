@@ -2241,7 +2241,7 @@ button:focus-visible,.dl-btn:focus-visible,.back-btn:focus-visible,.home-btn:foc
 </nav>
 
 <footer class="app-footer">
-  Préparé par <strong>ABANA JIMMY</strong>
+  Préparé par <strong>ABANA JIMMY</strong> · v7 déc. 22h
 </footer>
 
 <div class="toast" id="toast"></div>
@@ -2328,7 +2328,7 @@ let _dbCallback       = null;       // fonction appelée avec les fichiers chois
 
 // Point d'entrée : ouvre l'explorateur. onFilesReady(files) reçoit {name, link, size}[]
 function _openDriveBrowser(onFilesReady) {
-  if (GOOGLE_API_KEY.startsWith('AIzaSyC0jW_3V0HrjtJC4Fa931BnCiEXgIRHDD8') || GOOGLE_CLIENT_ID.startsWith('950777928615-421ul9sjo2njcrid513t5hv80d5ue8af.apps.googleusercontent.com' )) {
+  if (GOOGLE_API_KEY.startsWith('VOTRE_') || GOOGLE_CLIENT_ID.startsWith('VOTRE_')) {
     showToast('⚠️ Clé API / Client ID Google manquants dans le fichier.');
     return;
   }
@@ -4077,18 +4077,27 @@ function _showFileList(title, sub, files, breadcrumb, meta) {
   showScreen('screen-files');
 }
 
- async function nexoraAI(payload) {
-  if (!NEXORA_AI_URL || NEXORA_AI_URL.indexOf('nexora-ai.abana30.workers.dev') !== -1) {
-    showToast('Configure NEXORA_AI_URL dans index.html');
-    throw new Error('AI URL missing');
+// Adresse du worker IA : si la constante est vide ou contient encore un modèle, on utilise l'adresse réelle
+const NEXORA_AI_FALLBACK = 'https://nexora-ai.abana30.workers.dev';
+function _nexoraAIUrl() {
+  var u = (typeof NEXORA_AI_URL === 'string') ? NEXORA_AI_URL.trim() : '';
+  if (u && !/^https?:\/\//i.test(u) && !/TON_SOUS_DOMAINE/.test(u)) u = 'https://' + u;
+  return (/^https:\/\//i.test(u) && !/TON_SOUS_DOMAINE/.test(u)) ? u : NEXORA_AI_FALLBACK;
+}
+async function nexoraAI(payload) {
+  var res;
+  try {
+    res = await fetch(_nexoraAIUrl(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+  } catch (e) {
+    throw new Error('Serveur IA injoignable. Vérifie ta connexion Internet puis réessaie.');
   }
-  const res = await fetch(NEXORA_AI_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Erreur IA');
+  var data = {};
+  try { data = await res.json(); } catch (e) {}
+  if (!res.ok) throw new Error(data.error || ('Erreur IA (' + res.status + ')'));
   return data.text || '';
 }
 
