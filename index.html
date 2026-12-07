@@ -1951,6 +1951,7 @@ button:focus-visible,.dl-btn:focus-visible,.back-btn:focus-visible,.home-btn:foc
 .file-item .file-info{flex:1 1 0;min-width:0}
 .file-actions{flex:0 0 100%;display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .file-actions .dl-btn{width:auto!important;height:auto!important;min-height:46px;padding:0 10px;display:flex!important;align-items:center;justify-content:center;gap:7px;border-radius:12px!important;font-family:'Outfit',sans-serif!important;font-size:.9rem!important;font-weight:700;line-height:1.1;white-space:nowrap;box-sizing:border-box;box-shadow:none!important}
+.file-actions .dl-btn:last-child:nth-child(odd){grid-column:1/-1}
 .file-actions .dl-btn .ic{font-size:1.05rem;line-height:1}
 .file-actions .dl-btn-ai{background:var(--g-soft)!important;border:1px solid #c7d2fe!important;color:#4338ca!important}
 .file-actions .dl-btn-green{background:var(--g-primary)!important;border-color:var(--g-primary)!important;color:#fff!important}
@@ -4030,7 +4031,12 @@ async function submitStudentSuggestion() {
     showToast('❌ Impossible d’envoyer. Réessaie plus tard.');
   }
 }
+let _fileListMode = '';
 function _showFileList(title, sub, files, breadcrumb, meta) {
+  // Résumé IA : uniquement dans « Cours » · Correction IA : uniquement dans « Évaluations »
+  var _t = String(title || '');
+  _fileListMode = ((meta && meta.kind === 'cours') || /^\s*cours\b/i.test(_t)) ? 'cours'
+    : (/(évalu|evalu|épreuve|epreuve|examen|devoir|composition|sujet)/i.test(_t) ? 'eval' : '');
   document.getElementById('files-title').textContent = title;
   document.getElementById('files-sub').textContent   = sub;
 
@@ -4101,73 +4107,62 @@ function _aiModal(title, bodyHtml) {
   m.addEventListener('click', function(e){ if (e.target === m) m.remove(); });
 }
 
-function openCourseSummaryAI(fileName) {
+// Résumé ou correction directe du document choisi (aucune saisie pour l'élève)
+function _aiAuto(mode, fileName, encLink) {
+  var isCorr = mode === 'correction';
   var cls = ((typeof CLASSES !== 'undefined' && CLASSES.find) ? (CLASSES.find(function(c){ return c.id === currentClass; }) || {}) : {}).name || '';
   var subj = (typeof SUBJECTS !== 'undefined' && SUBJECTS[currentSubject] ? SUBJECTS[currentSubject].name : '') || '';
-  _aiModal('📝 Résumé du cours',
-    '<p style="color:#64748b;font-size:.9rem;margin:0 0 10px"><b>' + (fileName || '') + '</b><br>' + cls + ' · ' + subj + '</p>' +
-    '<label style="font-size:.8rem;font-weight:600">Colle un extrait du cours (facultatif mais meilleur résultat)</label>' +
-    '<textarea id="ai-course-extract" rows="5" placeholder="Colle ici quelques paragraphes du cours…" style="width:100%;margin:6px 0 12px;padding:12px;border:1px solid #e2e8f0;border-radius:12px;font-size:.95rem"></textarea>' +
-    '<button type="button" id="ai-sum-go" style="width:100%;padding:14px;border:0;border-radius:12px;background:#4f46e5;color:#fff;font-weight:700;cursor:pointer">Générer le résumé</button>' +
-    '<div id="ai-sum-out" style="margin-top:14px;white-space:pre-wrap;font-size:.92rem;line-height:1.5;color:#0f172a"></div>'
+  var link = ''; try { link = decodeURIComponent(encLink || ''); } catch (e) {}
+  var fileId = (typeof _driveIdFromLink === 'function' && link) ? (_driveIdFromLink(link) || '') : '';
+  _aiModal(isCorr ? '🤖 Correction de l’épreuve' : '📝 Résumé du cours',
+    '<p style="color:#64748b;font-size:.9rem;margin:0 0 12px"><b>' + (fileName || '') + '</b><br>' + cls + ' · ' + subj +
+    (isCorr ? '<br><span style="font-size:.8rem">Correction indicative, non officielle.</span>' : '') + '</p>' +
+    '<div id="ai-out" style="white-space:pre-wrap;font-size:.95rem;line-height:1.55;color:#0f172a"></div>' +
+    '<div id="ai-actions" style="display:none;gap:8px;margin-top:16px">' +
+      '<button type="button" id="ai-copy" style="flex:1;border:1.5px solid #c7d2fe;background:#eef2ff;color:#4338ca;font-weight:700;cursor:pointer">📋 Copier</button>' +
+      '<button type="button" id="ai-retry" style="flex:1;border:0;background:#4f46e5;color:#fff;font-weight:700;cursor:pointer">↻ Régénérer</button>' +
+    '</div>'
   );
-  document.getElementById('ai-sum-go').onclick = async function() {
-    var btn = document.getElementById('ai-sum-go');
-    var out = document.getElementById('ai-sum-out');
-    btn.disabled = true; btn.textContent = '⏳ Génération…';
-    out.textContent = '';
+  var out = document.getElementById('ai-out');
+  var acts = document.getElementById('ai-actions');
+  var run = async function() {
+    out.textContent = isCorr ? '⏳ Correction de l’épreuve en cours…' : '⏳ Résumé du cours en cours…';
+    acts.style.display = 'none';
     try {
       var text = await nexoraAI({
-        mode: 'summary',
+        mode: mode,
         title: fileName || '',
         className: cls,
         subject: subj,
-        content: (document.getElementById('ai-course-extract').value || '').trim()
+        content: '',
+        studentAnswers: '',
+        autoCorrect: isCorr,
+        fileUrl: link,
+        fileId: fileId
       });
-      out.textContent = text;
+      out.textContent = (text || '').trim() || 'Aucun résultat reçu. Réessaie.';
     } catch (e) {
       out.textContent = 'Erreur : ' + (e.message || e);
     }
-    btn.disabled = false; btn.textContent = 'Générer le résumé';
+    acts.style.display = 'flex';
   };
-}
-
-function openExamCorrectionAI(fileName) {
-  var cls = ((typeof CLASSES !== 'undefined' && CLASSES.find) ? (CLASSES.find(function(c){ return c.id === currentClass; }) || {}) : {}).name || '';
-  var subj = (typeof SUBJECTS !== 'undefined' && SUBJECTS[currentSubject] ? SUBJECTS[currentSubject].name : '') || '';
-  _aiModal('🤖 Correction IA',
-    '<p style="color:#64748b;font-size:.9rem;margin:0 0 10px"><b>' + (fileName || '') + '</b><br>' + cls + ' · ' + subj + '<br><span style="font-size:.8rem">Correction indicative, non officielle.</span></p>' +
-    '<label style="font-size:.8rem;font-weight:600">Énoncé / éléments de l’épreuve (facultatif)</label>' +
-    '<textarea id="ai-exam-content" rows="3" placeholder="Colle l’énoncé ou les questions…" style="width:100%;margin:6px 0 10px;padding:12px;border:1px solid #e2e8f0;border-radius:12px;font-size:.95rem"></textarea>' +
-    '<label style="font-size:.8rem;font-weight:600">Tes réponses</label>' +
-    '<textarea id="ai-exam-answers" rows="6" placeholder="Colle ici tes réponses…" style="width:100%;margin:6px 0 12px;padding:12px;border:1px solid #e2e8f0;border-radius:12px;font-size:.95rem"></textarea>' +
-    '<button type="button" id="ai-corr-go" style="width:100%;padding:14px;border:0;border-radius:12px;background:#4f46e5;color:#fff;font-weight:700;cursor:pointer">Obtenir la correction</button>' +
-    '<div id="ai-corr-out" style="margin-top:14px;white-space:pre-wrap;font-size:.92rem;line-height:1.5;color:#0f172a"></div>'
-  );
-  document.getElementById('ai-corr-go').onclick = async function() {
-    var answers = (document.getElementById('ai-exam-answers').value || '').trim();
-    if (!answers) { showToast('Colle d’abord tes réponses.'); return; }
-    var btn = document.getElementById('ai-corr-go');
-    var out = document.getElementById('ai-corr-out');
-    btn.disabled = true; btn.textContent = '⏳ Correction…';
-    out.textContent = '';
-    try {
-      var text = await nexoraAI({
-        mode: 'correction',
-        title: fileName || '',
-        className: cls,
-        subject: subj,
-        content: (document.getElementById('ai-exam-content').value || '').trim(),
-        studentAnswers: answers
-      });
-      out.textContent = text;
-    } catch (e) {
-      out.textContent = 'Erreur : ' + (e.message || e);
-    }
-    btn.disabled = false; btn.textContent = 'Obtenir la correction';
+  document.getElementById('ai-retry').onclick = run;
+  document.getElementById('ai-copy').onclick = function() {
+    try { navigator.clipboard.writeText(out.textContent).then(function(){ showToast('📋 Copié'); }); }
+    catch (e) { showToast('Copie impossible'); }
   };
+  run();
 }
+function openCourseSummaryAI(fileName, encLink)   { _aiAuto('summary', fileName, encLink); }
+function openExamCorrectionAI(fileName, encLink)  { _aiAuto('correction', fileName, encLink); }
 function _fileItemHTML(f, idx) {
+  const encAI = encodeURIComponent(f.name);
+  const encLk = encodeURIComponent(f.link);
+  const aiBtn = _fileListMode === 'cours'
+    ? `<button type="button" class="dl-btn dl-btn-ai" onclick="openCourseSummaryAI(decodeURIComponent('${encAI}'),'${encLk}')" title="Résumé IA"><span class="ic">📝</span>Résumé IA</button>`
+    : _fileListMode === 'eval'
+    ? `<button type="button" class="dl-btn dl-btn-ai" onclick="openExamCorrectionAI(decodeURIComponent('${encAI}'),'${encLk}')" title="Correction IA"><span class="ic">🤖</span>Correction IA</button>`
+    : '';
   const enc  = encodeURIComponent(f.link);
   const encN = encodeURIComponent(f.name);
   const tag  = f.tag ? `<span class="tag tag-${f.tag}">${f.tag==='new'?'NOUVEAU':'MAJ'}</span>` : '';
@@ -4183,8 +4178,7 @@ function _fileItemHTML(f, idx) {
     <div class="file-actions">
       <button type="button" class="dl-btn" onclick="openFile('${enc}','${encN}')" title="Ouvrir"><span class="ic">↗</span>Ouvrir</button>
       <button type="button" class="dl-btn dl-btn-green" onclick="downloadFile('${enc}')" title="Télécharger"><span class="ic">⬇</span>Télécharger</button>
-      <button type="button" class="dl-btn dl-btn-ai" onclick="openCourseSummaryAI(decodeURIComponent('${encN}'))" title="Résumé IA"><span class="ic">📝</span>Résumé IA</button>
-      <button type="button" class="dl-btn dl-btn-ai" onclick="openExamCorrectionAI(decodeURIComponent('${encN}'))" title="Correction IA"><span class="ic">🤖</span>Correction IA</button>
+      ${aiBtn}
     </div>
   </div>`;
 }
