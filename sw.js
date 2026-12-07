@@ -1,5 +1,5 @@
 /* NEXORA — service worker : fonctionnement hors ligne */
-const VERSION = 'nexora-v1';
+const VERSION = 'nexora-v2';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-180.png'];
 const EXTERNAL = [
   'https://www.gstatic.com/firebasejs/10.13.0/firebase-app-compat.js',
