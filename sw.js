@@ -19,9 +19,11 @@ self.addEventListener('activate', (e) => {
     await self.clients.claim();
   })());
 });
-self.addEventListener('message', (e) => { if (e.data === 'SKIP_WAITING') self.skipWaiting(); });
+self.addEventListener('message', (e) => { 
+  
+  if (e.data === 'SKIP_WAITING') self.skipWaiting(); });
 function timeout(ms) { return new Promise((_, r) => setTimeout(() => r(new Error('timeout')), ms)); }
-self.addEventListener('fetch', (e) => {
+self.addEventListener('fetch', (e) => {if (e.request.method !== 'GET' || new URL(e.request.url).origin !== self.location.origin) return;
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
