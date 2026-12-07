@@ -2328,7 +2328,7 @@ let _dbCallback       = null;       // fonction appelée avec les fichiers chois
 
 // Point d'entrée : ouvre l'explorateur. onFilesReady(files) reçoit {name, link, size}[]
 function _openDriveBrowser(onFilesReady) {
-  if (GOOGLE_API_KEY.startsWith('VOTRE_') || GOOGLE_CLIENT_ID.startsWith('VOTRE_')) {
+  if (GOOGLE_API_KEY.startsWith('AIzaSyC0jW_3V0HrjtJC4Fa931BnCiEXgIRHDD8') || GOOGLE_CLIENT_ID.startsWith('950777928615-421ul9sjo2njcrid513t5hv80d5ue8af.apps.googleusercontent.com' )) {
     showToast('⚠️ Clé API / Client ID Google manquants dans le fichier.');
     return;
   }
@@ -4078,7 +4078,7 @@ function _showFileList(title, sub, files, breadcrumb, meta) {
 }
 
  async function nexoraAI(payload) {
-  if (!NEXORA_AI_URL || NEXORA_AI_URL.indexOf('TON_SOUS_DOMAINE') !== -1) {
+  if (!NEXORA_AI_URL || NEXORA_AI_URL.indexOf('nexora-ai.abana30.workers.dev') !== -1) {
     showToast('Configure NEXORA_AI_URL dans index.html');
     throw new Error('AI URL missing');
   }
