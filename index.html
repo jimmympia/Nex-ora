@@ -2241,7 +2241,7 @@ button:focus-visible,.dl-btn:focus-visible,.back-btn:focus-visible,.home-btn:foc
 </nav>
 
 <footer class="app-footer">
-  Préparé par <strong>ABANA JIMMY</strong> · v7 déc. 22h
+  Préparé par <strong>ABANA JIMMY</strong> · v8 déc. 23h
 </footer>
 
 <div class="toast" id="toast"></div>
@@ -4089,11 +4089,12 @@ async function nexoraAI(payload) {
   try {
     res = await fetch(_nexoraAIUrl(), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      // text/plain : requête « simple », sans pré-vérification CORS (le worker lit quand même le JSON)
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
       body: JSON.stringify(payload)
     });
   } catch (e) {
-    throw new Error('Serveur IA injoignable. Vérifie ta connexion Internet puis réessaie.');
+    throw new Error('Serveur IA injoignable (' + (e && e.message ? e.message : e) + ') depuis ' + location.origin + '. Si tu es connecté à Internet, le blocage vient du réglage « ALLOWED_ORIGIN » du worker ou du fichier sw.js.');
   }
   var data = {};
   try { data = await res.json(); } catch (e) {}
