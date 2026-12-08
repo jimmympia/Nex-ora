@@ -2241,7 +2241,7 @@ button:focus-visible,.dl-btn:focus-visible,.back-btn:focus-visible,.home-btn:foc
 </nav>
 
 <footer class="app-footer">
-  Préparé par <strong>ABANA JIMMY</strong> · v8 déc. 23h
+  Préparé par <strong>ABANA JIMMY</strong> · v9 déc. 8
 </footer>
 
 <div class="toast" id="toast"></div>
@@ -2529,14 +2529,16 @@ async function _driveShareAnyone(fileId) {
     );
     // 200 = créé, 409 = existe déjà → OK
     if (res.ok || res.status === 409) return true;
-    // Parfois le lien est déjà public via le dossier parent
-    if (res.status === 403) {
-      console.warn('Share 403 for', fileId);
-      return false;
-    }
-    console.warn('Share status', res.status, await res.text());
+    // On garde la vraie raison pour l'expliquer clairement à l'enseignant
+    var reason = '', msg = '';
+    try { var j = await res.json(); reason = (j.error && j.error.errors && j.error.errors[0] && j.error.errors[0].reason) || ''; msg = (j.error && j.error.message) || ''; } catch (e2) {}
+    window._shareFail = window._shareFail || {};
+    window._shareFail[fileId] = { status: res.status, reason: reason, msg: msg };
+    console.warn('Share status', res.status, reason, msg);
     return false;
   } catch (e) {
+    window._shareFail = window._shareFail || {};
+    window._shareFail[fileId] = { status: 0, reason: 'network', msg: String(e) };
     console.warn('Share error', e);
     return false;
   }
@@ -4475,6 +4477,8 @@ async function adminReshareAllFiles() {
 
     var ok = 0, fail = 0;
     var failedNames = [];
+    var failedList = [];
+    window._shareFail = {};
 
     for (var i = 0; i < files.length; i++) {
       if (btn) btn.textContent = '⏳ Partage ' + (i + 1) + '/' + files.length + '…';
@@ -4482,6 +4486,7 @@ async function adminReshareAllFiles() {
       if (success) ok++;
       else {
         fail++;
+        failedList.push({ name: files[i].name, id: files[i].id });
         if (failedNames.length < 12) failedNames.push(files[i].name);
       }
       // petite pause pour éviter les limites Google
@@ -4496,11 +4501,26 @@ async function adminReshareAllFiles() {
     if (fail === 0) {
       showToast('✅ ' + ok + ' fichier(s) partagé(s). Les élèves n’ont plus besoin d’email.');
     } else {
-      showToast('⚠️ ' + ok + ' OK, ' + fail + ' échec(s). Vérifie le scope drive.file et les droits des fichiers.');
-      if (failedNames.length) {
-        alert('Fichiers non partagés (exemples) :\n- ' + failedNames.join('\n- ') +
-          '\n\nVérifie que le scope OAuth contient drive.file, puis reconnecte Google.');
-      }
+      showToast('⚠️ ' + ok + ' partagé(s), ' + fail + ' impossible(s) à partager.');
+      var groups = {};
+      failedList.forEach(function(f) {
+        var e = (window._shareFail || {})[f.id] || {};
+        var label;
+        if (e.status === 401) label = 'Connexion Google expirée → reconnecte-toi puis réessaie';
+        else if (e.status === 404) label = 'Introuvable avec ce compte Google → connecte-toi avec le compte qui a accès au fichier';
+        else if (/rateLimit|quota/i.test(e.reason || '')) label = 'Limite Google atteinte → réessaie dans quelques minutes';
+        else if (e.status === 403) label = 'Tu n’es pas propriétaire du fichier → seul son propriétaire peut le rendre public';
+        else label = 'Erreur ' + (e.status || 'réseau');
+        (groups[label] = groups[label] || []).push(f.name);
+      });
+      var txt = ok + ' fichier(s) partagé(s), ' + fail + ' impossible(s) :\n';
+      Object.keys(groups).forEach(function(k) {
+        txt += '\n• ' + groups[k].length + ' fichier(s) — ' + k + '\n   ' + groups[k].slice(0, 6).join('\n   ');
+        if (groups[k].length > 6) txt += '\n   … et ' + (groups[k].length - 6) + ' autre(s)';
+      });
+      txt += '\n\nQue faire : demande au propriétaire (souvent un enseignant contributeur) de partager le fichier en « Toute personne avec le lien », ' +
+             'ou, dans Drive, ouvre le fichier → ⋮ → Créer une copie, partage la copie, puis remplace le lien dans NEXORA.';
+      alert(txt);
     }
   }
 
