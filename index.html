@@ -2241,7 +2241,7 @@ button:focus-visible,.dl-btn:focus-visible,.back-btn:focus-visible,.home-btn:foc
 </nav>
 
 <footer class="app-footer">
-  Préparé par <strong>ABANA JIMMY</strong> · v10 déc. 8
+  Préparé par <strong>ABANA JIMMY</strong> · v11 déc. 8
 </footer>
 
 <div class="toast" id="toast"></div>
@@ -4300,6 +4300,105 @@ function _aiModal(title, bodyHtml) {
   m.addEventListener('click', function(e){ if (e.target === m) m.remove(); });
 }
 
+// ── Mise en forme et téléchargement des résultats de l'IA ──
+function _escHtml(t) { return String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+// Mini rendu Markdown (titres, gras, listes) — le texte est échappé avant tout
+function _mdToHtml(text) {
+  var lines = String(text || '').replace(/\r/g, '').split('\n'), out = [], inList = false;
+  var inline = function(t) { return _escHtml(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*(?!\s)([^*]+?)\*(?!\*)/g, '$1<i>$2</i>'); };
+  var closeList = function() { if (inList) { out.push('</ul>'); inList = false; } };
+  lines.forEach(function(raw) {
+    var l = raw.trim(), m;
+    if (!l) { closeList(); return; }
+    if ((m = l.match(/^#{1,4}\s+(.*)$/))) { closeList(); out.push('<h4 style="margin:16px 0 6px;font-size:1.02rem;color:#312e81">' + inline(m[1]) + '</h4>'); return; }
+    if ((m = l.match(/^[-*•]\s+(.*)$/))) { if (!inList) { out.push('<ul style="margin:4px 0 4px 18px;padding:0">'); inList = true; } out.push('<li style="margin:3px 0">' + inline(m[1]) + '</li>'); return; }
+    closeList();
+    out.push('<p style="margin:6px 0">' + inline(l) + '</p>');
+  });
+  closeList();
+  return out.join('');
+}
+// Caractères acceptés par la police standard du PDF (Latin-1 + quelques symboles)
+function _pdfSafe(t) {
+  return String(t == null ? '' : t)
+    .replace(/\*\*/g, '').replace(/[\u2192\u21D2]/g, '->').replace(/\u2264/g, '<=').replace(/\u2265/g, '>=').replace(/\u2260/g, '!=')
+    .replace(/[\u2212]/g, '-').replace(/\u00A0/g, ' ')
+    .replace(/[^\x09\x0A\x0D\x20-\x7E\u00A1-\u00FF\u0152\u0153\u20AC\u2018\u2019\u201C\u201D\u2013\u2014\u2022\u2026]/g, '');
+}
+async function _loadPdfLib() {
+  if (window.PDFLib) return window.PDFLib;
+  await new Promise(function(res, rej) {
+    var sc = document.createElement('script');
+    sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js';
+    sc.onload = res; sc.onerror = function() { rej(new Error('Bibliothèque PDF indisponible (connexion ?)')); };
+    document.head.appendChild(sc);
+  });
+  return window.PDFLib;
+}
+async function _aiMakePdf(title, subtitle, text) {
+  var L = await _loadPdfLib();
+  var doc = await L.PDFDocument.create();
+  var reg = await doc.embedFont(L.StandardFonts.Helvetica), bold = await doc.embedFont(L.StandardFonts.HelveticaBold);
+  var PW = 595.28, PH = 841.89, M = 50, MW = PW - 2 * M;
+  var page = doc.addPage([PW, PH]), y = PH - M;
+  var ink = L.rgb(0.09, 0.1, 0.16);
+  var wrap = function(t, font, size, width) {
+    var words = t.split(/\s+/).filter(Boolean), lines = [], cur = '';
+    words.forEach(function(w) {
+      var test = cur ? cur + ' ' + w : w;
+      if (font.widthOfTextAtSize(test, size) <= width) { cur = test; return; }
+      if (cur) lines.push(cur);
+      if (font.widthOfTextAtSize(w, size) > width) {
+        var chunk = '';
+        for (var k = 0; k < w.length; k++) {
+          if (font.widthOfTextAtSize(chunk + w[k], size) > width) { lines.push(chunk); chunk = w[k]; } else chunk += w[k];
+        }
+        cur = chunk;
+      } else cur = w;
+    });
+    if (cur) lines.push(cur);
+    return lines;
+  };
+  var draw = function(t, o) {
+    o = o || {};
+    var font = o.font || reg, size = o.size || 11, indent = o.indent || 0, color = o.color || ink, gap = o.gap == null ? 4 : o.gap;
+    wrap(_pdfSafe(t), font, size, MW - indent).forEach(function(ln) {
+      if (y - size < M + 10) { page = doc.addPage([PW, PH]); y = PH - M; }
+      page.drawText(ln, { x: M + indent, y: y - size, size: size, font: font, color: color });
+      y -= size * 1.38;
+    });
+    y -= gap;
+  };
+  draw(title, { font: bold, size: 17, color: L.rgb(0.19, 0.18, 0.51), gap: 2 });
+  if (subtitle) draw(subtitle, { size: 10, color: L.rgb(0.4, 0.45, 0.55), gap: 10 });
+  String(text || '').replace(/\r/g, '').split('\n').forEach(function(raw) {
+    var l = raw.trim(), m;
+    if (!l) { y -= 4; return; }
+    if ((m = l.match(/^#{1,4}\s+(.*)$/))) { y -= 6; draw(m[1].replace(/\*\*/g, ''), { font: bold, size: 13, color: L.rgb(0.19, 0.18, 0.51), gap: 3 }); return; }
+    if ((m = l.match(/^\*\*([^*]+)\*\*:?$/))) { y -= 4; draw(m[1], { font: bold, size: 12, gap: 3 }); return; }
+    if ((m = l.match(/^[-*•]\s+(.*)$/))) { draw('\u2022 ' + m[1], { indent: 12, gap: 2 }); return; }
+    draw(l, { gap: 3 });
+  });
+  var pages = doc.getPages();
+  pages.forEach(function(pg, n) {
+    pg.drawText('NEXORA · généré par IA · contenu indicatif, à vérifier par l\u2019enseignant', { x: M, y: 24, size: 8, font: reg, color: L.rgb(0.55, 0.58, 0.65) });
+    pg.drawText('Page ' + (n + 1) + '/' + pages.length, { x: PW - M - 48, y: 24, size: 8, font: reg, color: L.rgb(0.55, 0.58, 0.65) });
+  });
+  var bytes = await doc.save();
+  return new Blob([bytes], { type: 'application/pdf' });
+}
+function _saveBlob(blob, filename) {
+  var url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = filename; document.body.appendChild(a); a.click();
+  setTimeout(function() { a.remove(); URL.revokeObjectURL(url); }, 4000);
+}
+function _safeFileName(t) { return String(t || 'document').replace(/\.[A-Za-z0-9]{2,5}$/, '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80); }
+function _aiMakeWord(title, subtitle, text) {
+  var html = '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>' + _escHtml(title) + '</title></head>' +
+    '<body style="font-family:Calibri,Arial,sans-serif;font-size:12pt"><h2>' + _escHtml(title) + '</h2><p style="color:#64748b">' + _escHtml(subtitle) + '</p>' + _mdToHtml(text) + '</body></html>';
+  return new Blob(['\ufeff', html], { type: 'application/msword' });
+}
+
 // Résumé ou correction directe du document choisi (aucune saisie pour l'élève)
 function _aiAuto(mode, fileName, encLink) {
   var isCorr = mode === 'correction';
@@ -4307,20 +4406,26 @@ function _aiAuto(mode, fileName, encLink) {
   var subj = (typeof SUBJECTS !== 'undefined' && SUBJECTS[currentSubject] ? SUBJECTS[currentSubject].name : '') || '';
   var link = ''; try { link = decodeURIComponent(encLink || ''); } catch (e) {}
   var fileId = (typeof _driveIdFromLink === 'function' && link) ? (_driveIdFromLink(link) || '') : '';
+  var docTitle = (isCorr ? 'Correction — ' : 'Résumé — ') + _safeFileName(fileName);
+  var subtitle = [cls, subj, isCorr ? 'Correction indicative, non officielle' : ''].filter(Boolean).join(' · ');
+  var lastText = '';
+  var btn = 'min-height:46px;border-radius:12px;font-weight:700;cursor:pointer;font-size:.92rem';
   _aiModal(isCorr ? '🤖 Correction de l’épreuve' : '📝 Résumé du cours',
-    '<p style="color:#64748b;font-size:.9rem;margin:0 0 12px"><b>' + (fileName || '') + '</b><br>' + cls + ' · ' + subj +
+    '<p style="color:#64748b;font-size:.9rem;margin:0 0 12px"><b>' + _escHtml(fileName || '') + '</b><br>' + _escHtml(cls + ' · ' + subj) +
     (isCorr ? '<br><span style="font-size:.8rem">Correction indicative, non officielle.</span>' : '') + '</p>' +
-    '<div id="ai-out" style="white-space:pre-wrap;font-size:.95rem;line-height:1.55;color:#0f172a"></div>' +
-    '<div id="ai-actions" style="display:none;gap:8px;margin-top:16px">' +
-      '<button type="button" id="ai-copy" style="flex:1;border:1.5px solid #c7d2fe;background:#eef2ff;color:#4338ca;font-weight:700;cursor:pointer">📋 Copier</button>' +
-      '<button type="button" id="ai-retry" style="flex:1;border:0;background:#4f46e5;color:#fff;font-weight:700;cursor:pointer">↻ Régénérer</button>' +
+    '<div id="ai-out" style="font-size:.95rem;line-height:1.55;color:#0f172a"></div>' +
+    '<div id="ai-actions" style="display:none;grid-template-columns:1fr 1fr;gap:8px;margin-top:16px">' +
+      '<button type="button" id="ai-pdf" style="' + btn + ';border:0;background:#4f46e5;color:#fff">⬇ PDF</button>' +
+      '<button type="button" id="ai-word" style="' + btn + ';border:1.5px solid #c7d2fe;background:#eef2ff;color:#4338ca">⬇ Word (modifiable)</button>' +
+      '<button type="button" id="ai-copy" style="' + btn + ';border:1.5px solid #c7d2fe;background:#fff;color:#4338ca">📋 Copier</button>' +
+      '<button type="button" id="ai-retry" style="' + btn + ';border:1.5px solid #c7d2fe;background:#fff;color:#4338ca">↻ Régénérer</button>' +
     '</div>'
   );
   var out = document.getElementById('ai-out');
   var acts = document.getElementById('ai-actions');
   var run = async function() {
-    out.textContent = isCorr ? '⏳ Correction de l’épreuve en cours…' : '⏳ Résumé du cours en cours…';
-    acts.style.display = 'none';
+    out.innerHTML = '<p style="color:#64748b">⏳ ' + (isCorr ? 'Correction de l’épreuve en cours… (une épreuve longue peut prendre une minute)' : 'Résumé du cours en cours…') + '</p>';
+    acts.style.display = 'none'; lastText = '';
     try {
       var text = await nexoraAI({
         mode: mode,
@@ -4333,16 +4438,34 @@ function _aiAuto(mode, fileName, encLink) {
         fileUrl: link,
         fileId: fileId
       });
-      out.textContent = (text || '').trim() || 'Aucun résultat reçu. Réessaie.';
+      lastText = (text || '').trim();
+      out.innerHTML = lastText ? _mdToHtml(lastText) : '<p>Aucun résultat reçu. Réessaie.</p>';
+      acts.style.display = lastText ? 'grid' : 'none';
+      if (!lastText) acts.style.display = 'none';
     } catch (e) {
-      out.textContent = 'Erreur : ' + (e.message || e);
+      out.innerHTML = '<p style="color:#b91c1c">Erreur : ' + _escHtml(e.message || e) + '</p>';
     }
-    acts.style.display = 'flex';
   };
   document.getElementById('ai-retry').onclick = run;
   document.getElementById('ai-copy').onclick = function() {
-    try { navigator.clipboard.writeText(out.textContent).then(function(){ showToast('📋 Copié'); }); }
+    try { navigator.clipboard.writeText(lastText).then(function(){ showToast('📋 Copié'); }); }
     catch (e) { showToast('Copie impossible'); }
+  };
+  document.getElementById('ai-word').onclick = function() {
+    if (!lastText) return;
+    _saveBlob(_aiMakeWord(docTitle, subtitle, lastText), docTitle + '.doc');
+    showToast('⬇ Word téléchargé');
+  };
+  document.getElementById('ai-pdf').onclick = async function() {
+    if (!lastText) return;
+    var b = this, old = b.textContent; b.disabled = true; b.textContent = '⏳ Création du PDF…';
+    try {
+      _saveBlob(await _aiMakePdf(docTitle, subtitle, lastText), docTitle + '.pdf');
+      showToast('⬇ PDF téléchargé');
+    } catch (e) {
+      showToast('⚠️ PDF impossible : ' + (e.message || e) + ' — télécharge en Word.');
+    }
+    b.disabled = false; b.textContent = old;
   };
   run();
 }
