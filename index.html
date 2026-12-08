@@ -2241,7 +2241,7 @@ button:focus-visible,.dl-btn:focus-visible,.back-btn:focus-visible,.home-btn:foc
 </nav>
 
 <footer class="app-footer">
-  Préparé par <strong>ABANA JIMMY</strong> · v12 déc. 8
+  Préparé par <strong>ABANA JIMMY</strong> · v13 déc. 8
 </footer>
 
 <div class="toast" id="toast"></div>
@@ -4529,6 +4529,135 @@ function openCourseTutor(fileName, encLink) {
   input.addEventListener('input', function() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 110) + 'px'; });
   Array.prototype.forEach.call(document.querySelectorAll('.tu-chip'), function(b) { b.onclick = function() { ask(chips[+b.getAttribute('data-i')]); }; });
 }
+
+// ══════════════════════════════════════
+//  CORRECTION DE COPIE PAR PHOTO
+// ══════════════════════════════════════
+// Corrigé officiel de la même classe/matière dont le nom ressemble à l'épreuve
+function _findCorrigeFor(fileName, ownId) {
+  try {
+    var b = getClassContent(currentClass, currentSubject) || {};
+    var list = Array.isArray(b.corriges) ? b.corriges : [];
+    var strip = function(n) { return _normName(n).replace(/\b(corrige|corriges|correction|corrections|epreuve|sujet)\b/g, ' ').replace(/\s+/g, ' ').trim(); };
+    var k = strip(fileName);
+    if (!k) return '';
+    var hit = list.find(function(f) {
+      var id = _fileIdOf(f.link), c = strip(f.name);
+      return id && id !== ownId && c && (c === k || c.indexOf(k) !== -1 || k.indexOf(c) !== -1);
+    });
+    return hit ? _fileIdOf(hit.link) : '';
+  } catch (e) { return ''; }
+}
+// Réduit la photo (1600 px, JPEG) pour un envoi rapide avec peu de data
+function _compressImage(file, maxSide, quality) {
+  maxSide = maxSide || 1600; quality = quality || 0.8;
+  return new Promise(function(res, rej) {
+    var url = URL.createObjectURL(file), img = new Image();
+    img.onload = function() {
+      var sc = Math.min(1, maxSide / Math.max(img.width, img.height));
+      var c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(img.width * sc)); c.height = Math.max(1, Math.round(img.height * sc));
+      var ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      var d = c.toDataURL('image/jpeg', quality);
+      res({ mime: 'image/jpeg', data: d.split(',')[1], preview: d });
+    };
+    img.onerror = function() { URL.revokeObjectURL(url); rej(new Error('Image illisible')); };
+    img.src = url;
+  });
+}
+function openCopyCorrector(fileName, encLink) {
+  var MAXP = 6;
+  var cls = ((typeof CLASSES !== 'undefined' && CLASSES.find) ? (CLASSES.find(function(c){ return c.id === currentClass; }) || {}) : {}).name || '';
+  var subj = (typeof SUBJECTS !== 'undefined' && SUBJECTS[currentSubject] ? SUBJECTS[currentSubject].name : '') || '';
+  var link = ''; try { link = decodeURIComponent(encLink || ''); } catch (e) {}
+  var fileId = (typeof _driveIdFromLink === 'function' && link) ? (_driveIdFromLink(link) || '') : '';
+  var corrigeId = _findCorrigeFor(fileName, fileId);
+  var docTitle = 'Correction de ma copie — ' + _safeFileName(fileName);
+  var subtitle = [cls, subj, 'Note indicative donnée par une IA'].filter(Boolean).join(' · ');
+  var photos = [], lastText = '';
+  var btn = 'min-height:48px;border-radius:14px;font-weight:700;cursor:pointer;font-size:.95rem';
+  _aiModal('📷 Corriger ma copie',
+    '<p style="color:#64748b;font-size:.88rem;margin:0 0 10px"><b>' + _escHtml(fileName || '') + '</b><br>' + _escHtml([cls, subj].filter(Boolean).join(' · ')) + '</p>' +
+    '<div id="cp-capture">' +
+      '<div style="background:#eef2ff;border-radius:12px;padding:10px 12px;font-size:.84rem;line-height:1.5;color:#3730a3">' +
+        '1. Photographie <b>chaque page</b> de ta copie, bien à plat, avec une bonne lumière.<br>2. Jusqu’à <b>' + MAXP + ' photos</b>, dans l’ordre des pages.<br>3. Touche « Corriger ma copie » et attends environ une minute.' +
+      '</div>' +
+      '<div id="cp-thumbs" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0 0"></div>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px">' +
+        '<button type="button" id="cp-cam" style="' + btn + ';border:1.5px solid #c7d2fe;background:#fff;color:#4338ca">📷 Prendre une photo</button>' +
+        '<button type="button" id="cp-gal" style="' + btn + ';border:1.5px solid #c7d2fe;background:#fff;color:#4338ca">🖼 Galerie</button>' +
+      '</div>' +
+      '<input type="file" id="cp-in-cam" accept="image/*" capture="environment" style="display:none">' +
+      '<input type="file" id="cp-in-gal" accept="image/*" multiple style="display:none">' +
+      '<button type="button" id="cp-go" disabled style="' + btn + ';width:100%;margin-top:10px;border:0;background:#4f46e5;color:#fff;opacity:.5">✨ Corriger ma copie</button>' +
+      '<div style="font-size:.72rem;color:#94a3b8;margin-top:8px;line-height:1.4">Tes photos sont envoyées à l’IA uniquement pour cette correction ; NEXORA ne les conserve pas. ' + (corrigeId ? 'Le corrigé officiel est utilisé comme référence.' : 'Aucun corrigé officiel trouvé : l’IA établit elle-même les réponses attendues.') + '</div>' +
+    '</div>' +
+    '<div id="cp-out" style="font-size:.95rem;line-height:1.55;color:#0f172a"></div>' +
+    '<div id="cp-actions" style="display:none;grid-template-columns:1fr 1fr;gap:8px;margin-top:16px">' +
+      '<button type="button" id="cp-pdf" style="' + btn + ';border:0;background:#4f46e5;color:#fff">⬇ PDF</button>' +
+      '<button type="button" id="cp-copy" style="' + btn + ';border:1.5px solid #c7d2fe;background:#fff;color:#4338ca">📋 Copier</button>' +
+      '<button type="button" id="cp-again" style="' + btn + ';grid-column:1/-1;border:1.5px solid #c7d2fe;background:#eef2ff;color:#4338ca">↻ Corriger une autre copie</button>' +
+    '</div>'
+  );
+  var $ = function(id) { return document.getElementById(id); };
+  var thumbs = $('cp-thumbs'), go = $('cp-go'), out = $('cp-out'), acts = $('cp-actions'), cap = $('cp-capture');
+  var renderThumbs = function() {
+    thumbs.innerHTML = photos.map(function(ph, i) {
+      return '<div style="position:relative;border-radius:10px;overflow:hidden;border:1px solid #e2e8f0;aspect-ratio:3/4;background:#f8fafc">' +
+        '<img src="' + ph.preview + '" alt="Page ' + (i + 1) + '" style="width:100%;height:100%;object-fit:cover">' +
+        '<span style="position:absolute;left:6px;bottom:6px;background:rgba(15,23,42,.7);color:#fff;font-size:.72rem;font-weight:700;padding:2px 7px;border-radius:8px">Page ' + (i + 1) + '</span>' +
+        '<button type="button" data-rm="' + i + '" aria-label="Retirer" style="position:absolute;right:4px;top:4px;width:30px;height:30px;min-height:30px;border:0;border-radius:15px;background:rgba(15,23,42,.75);color:#fff;font-size:.9rem;cursor:pointer;padding:0">✕</button></div>';
+    }).join('');
+    Array.prototype.forEach.call(thumbs.querySelectorAll('[data-rm]'), function(b) {
+      b.onclick = function() { photos.splice(+b.getAttribute('data-rm'), 1); renderThumbs(); };
+    });
+    go.disabled = photos.length === 0; go.style.opacity = photos.length ? '1' : '.5';
+    go.textContent = photos.length ? '✨ Corriger ma copie (' + photos.length + ' photo' + (photos.length > 1 ? 's' : '') + ')' : '✨ Corriger ma copie';
+  };
+  var addFiles = async function(fileList) {
+    var files = Array.prototype.slice.call(fileList || []);
+    for (var i = 0; i < files.length; i++) {
+      if (photos.length >= MAXP) { showToast('⚠️ ' + MAXP + ' photos maximum'); break; }
+      try { photos.push(await _compressImage(files[i])); } catch (e) { showToast('⚠️ Photo illisible ignorée'); }
+    }
+    renderThumbs();
+  };
+  $('cp-cam').onclick = function() { $('cp-in-cam').click(); };
+  $('cp-gal').onclick = function() { $('cp-in-gal').click(); };
+  $('cp-in-cam').onchange = function() { addFiles(this.files); this.value = ''; };
+  $('cp-in-gal').onchange = function() { addFiles(this.files); this.value = ''; };
+  var run = async function() {
+    if (!photos.length) return;
+    cap.style.display = 'none'; acts.style.display = 'none'; lastText = '';
+    out.innerHTML = '<p style="color:#64748b">⏳ L’IA lit ta copie et la compare à l’épreuve… (30 à 90 secondes)</p>';
+    try {
+      var text = await nexoraAI({
+        mode: 'copy', title: fileName || '', className: cls, subject: subj,
+        fileUrl: link, fileId: fileId, corrigeId: corrigeId,
+        images: photos.map(function(ph) { return { mime: ph.mime, data: ph.data }; })
+      });
+      lastText = (text || '').trim();
+      out.innerHTML = lastText ? _mdToHtml(lastText) : '<p>Aucun résultat reçu. Réessaie.</p>';
+      acts.style.display = lastText ? 'grid' : 'none';
+      if (!lastText) cap.style.display = 'block';
+    } catch (e) {
+      out.innerHTML = '<p style="color:#b91c1c">⚠️ ' + _escHtml(e.message || e) + '</p>';
+      cap.style.display = 'block';
+    }
+  };
+  go.onclick = run;
+  $('cp-again').onclick = function() { photos = []; lastText = ''; out.innerHTML = ''; acts.style.display = 'none'; cap.style.display = 'block'; renderThumbs(); };
+  $('cp-copy').onclick = function() { try { navigator.clipboard.writeText(lastText).then(function(){ showToast('📋 Copié'); }); } catch (e) { showToast('Copie impossible'); } };
+  $('cp-pdf').onclick = async function() {
+    if (!lastText) return;
+    var b = this, old = b.textContent; b.disabled = true; b.textContent = '⏳ Création du PDF…';
+    try { _saveBlob(await _aiMakePdf(docTitle, subtitle, lastText), docTitle + '.pdf'); showToast('⬇ PDF téléchargé'); }
+    catch (e) { showToast('⚠️ PDF impossible : ' + (e.message || e)); }
+    b.disabled = false; b.textContent = old;
+  };
+  renderThumbs();
+}
 function openCourseSummaryAI(fileName, encLink)   { _aiAuto('summary', fileName, encLink); }
 function openExamCorrectionAI(fileName, encLink)  { _aiAuto('correction', fileName, encLink); }
 function _fileItemHTML(f, idx) {
@@ -4538,7 +4667,8 @@ function _fileItemHTML(f, idx) {
     ? `<button type="button" class="dl-btn dl-btn-ai" onclick="openCourseSummaryAI(decodeURIComponent('${encAI}'),'${encLk}')" title="Résumé IA"><span class="ic">📝</span>Résumé IA</button>
       <button type="button" class="dl-btn dl-btn-ai" onclick="openCourseTutor(decodeURIComponent('${encAI}'),'${encLk}')" title="Tuteur IA"><span class="ic">💬</span>Tuteur IA</button>`
     : _fileListMode === 'eval'
-    ? `<button type="button" class="dl-btn dl-btn-ai" onclick="openExamCorrectionAI(decodeURIComponent('${encAI}'),'${encLk}')" title="Correction IA"><span class="ic">🤖</span>Correction IA</button>`
+    ? `<button type="button" class="dl-btn dl-btn-ai" onclick="openExamCorrectionAI(decodeURIComponent('${encAI}'),'${encLk}')" title="Correction IA"><span class="ic">🤖</span>Correction IA</button>
+      <button type="button" class="dl-btn dl-btn-ai" onclick="openCopyCorrector(decodeURIComponent('${encAI}'),'${encLk}')" title="Corriger ma copie"><span class="ic">📷</span>Ma copie</button>`
     : '';
   const enc  = encodeURIComponent(f.link);
   const encN = encodeURIComponent(f.name);
