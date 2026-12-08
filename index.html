@@ -2241,7 +2241,7 @@ button:focus-visible,.dl-btn:focus-visible,.back-btn:focus-visible,.home-btn:foc
 </nav>
 
 <footer class="app-footer">
-  Préparé par <strong>ABANA JIMMY</strong> · v11 déc. 8
+  Préparé par <strong>ABANA JIMMY</strong> · v12 déc. 8
 </footer>
 
 <div class="toast" id="toast"></div>
@@ -4469,13 +4469,74 @@ function _aiAuto(mode, fileName, encLink) {
   };
   run();
 }
+
+// ══════════════════════════════════════
+//  TUTEUR IA : l'élève discute avec son cours
+// ══════════════════════════════════════
+function openCourseTutor(fileName, encLink) {
+  var cls = ((typeof CLASSES !== 'undefined' && CLASSES.find) ? (CLASSES.find(function(c){ return c.id === currentClass; }) || {}) : {}).name || '';
+  var subj = (typeof SUBJECTS !== 'undefined' && SUBJECTS[currentSubject] ? SUBJECTS[currentSubject].name : '') || '';
+  var link = ''; try { link = decodeURIComponent(encLink || ''); } catch (e) {}
+  var fileId = (typeof _driveIdFromLink === 'function' && link) ? (_driveIdFromLink(link) || '') : '';
+  var history = [], busy = false;
+  var chips = ['Explique-moi ce cours simplement', 'Quelles sont les notions à retenir ?', 'Donne-moi un exemple concret', 'Pose-moi 3 questions pour m’entraîner'];
+  var chipStyle = 'min-height:38px;padding:0 12px;border-radius:19px;border:1.5px solid #c7d2fe;background:#eef2ff;color:#4338ca;font-weight:600;font-size:.85rem;cursor:pointer;text-align:left';
+  _aiModal('💬 Tuteur IA',
+    '<p style="color:#64748b;font-size:.88rem;margin:0 0 10px"><b>' + _escHtml(fileName || '') + '</b><br>' + _escHtml([cls, subj].filter(Boolean).join(' · ')) + '</p>' +
+    '<div id="tu-msgs" style="max-height:46vh;min-height:90px;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:2px 0 8px"></div>' +
+    '<div id="tu-chips" style="display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 4px">' +
+      chips.map(function(c, i) { return '<button type="button" class="tu-chip" data-i="' + i + '" style="' + chipStyle + '">' + _escHtml(c) + '</button>'; }).join('') +
+    '</div>' +
+    '<div style="display:flex;gap:8px;align-items:flex-end;margin-top:10px">' +
+      '<textarea id="tu-in" rows="1" maxlength="800" placeholder="Pose ta question sur ce cours…" style="flex:1;min-height:46px;max-height:110px;padding:12px 14px;border:1.5px solid #c7d2fe;border-radius:14px;font:inherit;font-size:.95rem;resize:none;outline:none;box-sizing:border-box"></textarea>' +
+      '<button type="button" id="tu-send" aria-label="Envoyer" style="min-width:48px;min-height:48px;border:0;border-radius:14px;background:#4f46e5;color:#fff;font-size:1.2rem;font-weight:700;cursor:pointer">➤</button>' +
+    '</div>' +
+    '<div style="font-size:.72rem;color:#94a3b8;margin-top:8px;line-height:1.4">Réponses générées par IA à partir de ce cours. En cas de doute, demande à ton professeur.</div>'
+  );
+  var box = document.getElementById('tu-msgs'), input = document.getElementById('tu-in'), sendBtn = document.getElementById('tu-send');
+  var addBubble = function(role, html, id) {
+    var d = document.createElement('div');
+    if (id) d.id = id;
+    d.style.cssText = 'max-width:88%;padding:10px 13px;border-radius:16px;font-size:.93rem;line-height:1.5;word-wrap:break-word;' +
+      (role === 'user' ? 'align-self:flex-end;background:#4f46e5;color:#fff;border-bottom-right-radius:4px' : 'align-self:flex-start;background:#f1f5f9;color:#0f172a;border-bottom-left-radius:4px');
+    d.innerHTML = html;
+    box.appendChild(d); box.scrollTop = box.scrollHeight;
+    return d;
+  };
+  addBubble('tutor', '<p style="margin:0">Bonjour 👋 Je suis ton tuteur pour <b>' + _escHtml(_safeFileName(fileName)) + '</b>. Pose-moi une question ou choisis une suggestion.</p>');
+  var ask = async function(q) {
+    q = String(q || '').trim();
+    if (!q || busy) return;
+    busy = true; sendBtn.disabled = true;
+    var chipsEl = document.getElementById('tu-chips'); if (chipsEl) chipsEl.style.display = 'none';
+    addBubble('user', _escHtml(q).replace(/\n/g, '<br>'));
+    input.value = ''; input.style.height = 'auto';
+    var typing = addBubble('tutor', '<span style="color:#64748b">⏳ Je relis le cours…</span>', 'tu-typing');
+    try {
+      var text = await nexoraAI({ mode: 'tutor', question: q, history: history.slice(-10), title: fileName || '', className: cls, subject: subj, fileUrl: link, fileId: fileId });
+      typing.remove();
+      text = (text || '').trim();
+      addBubble('tutor', _mdToHtml(text || 'Je n’ai pas de réponse. Reformule ta question.'));
+      history.push({ role: 'user', text: q }, { role: 'model', text: text });
+    } catch (e) {
+      typing.remove();
+      addBubble('tutor', '<span style="color:#b91c1c">⚠️ ' + _escHtml(e.message || e) + '</span>');
+    }
+    busy = false; sendBtn.disabled = false; input.focus();
+  };
+  sendBtn.onclick = function() { ask(input.value); };
+  input.addEventListener('keydown', function(e) { if (e.key === 'Enter' && !e.shiftKey && !('ontouchstart' in window)) { e.preventDefault(); ask(input.value); } });
+  input.addEventListener('input', function() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 110) + 'px'; });
+  Array.prototype.forEach.call(document.querySelectorAll('.tu-chip'), function(b) { b.onclick = function() { ask(chips[+b.getAttribute('data-i')]); }; });
+}
 function openCourseSummaryAI(fileName, encLink)   { _aiAuto('summary', fileName, encLink); }
 function openExamCorrectionAI(fileName, encLink)  { _aiAuto('correction', fileName, encLink); }
 function _fileItemHTML(f, idx) {
   const encAI = encodeURIComponent(f.name);
   const encLk = encodeURIComponent(f.link);
   const aiBtn = _fileListMode === 'cours'
-    ? `<button type="button" class="dl-btn dl-btn-ai" onclick="openCourseSummaryAI(decodeURIComponent('${encAI}'),'${encLk}')" title="Résumé IA"><span class="ic">📝</span>Résumé IA</button>`
+    ? `<button type="button" class="dl-btn dl-btn-ai" onclick="openCourseSummaryAI(decodeURIComponent('${encAI}'),'${encLk}')" title="Résumé IA"><span class="ic">📝</span>Résumé IA</button>
+      <button type="button" class="dl-btn dl-btn-ai" onclick="openCourseTutor(decodeURIComponent('${encAI}'),'${encLk}')" title="Tuteur IA"><span class="ic">💬</span>Tuteur IA</button>`
     : _fileListMode === 'eval'
     ? `<button type="button" class="dl-btn dl-btn-ai" onclick="openExamCorrectionAI(decodeURIComponent('${encAI}'),'${encLk}')" title="Correction IA"><span class="ic">🤖</span>Correction IA</button>`
     : '';
