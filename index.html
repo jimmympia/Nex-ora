@@ -2241,7 +2241,7 @@ button:focus-visible,.dl-btn:focus-visible,.back-btn:focus-visible,.home-btn:foc
 </nav>
 
 <footer class="app-footer">
-  Préparé par <strong>ABANA JIMMY</strong> · v9 déc. 8
+  Préparé par <strong>ABANA JIMMY</strong> · v10 déc. 8
 </footer>
 
 <div class="toast" id="toast"></div>
@@ -2586,7 +2586,9 @@ function _onPickerPicked(data) {
       files.push({
         name,
         link: url,
-        size: _formatDriveSize(bytes, mime)
+        size: _formatDriveSize(bytes, mime),
+        _id: id,
+        _mime: mime
       });
     }
     if (notShared.length) {
@@ -2794,7 +2796,9 @@ async function _confirmDriveBrowserSelection() {
     files.push({
       name: doc.name,
       link: 'https://drive.google.com/file/d/' + doc.id + '/view?usp=sharing',
-      size: _formatDriveSize(doc.size, doc.mimeType)
+      size: _formatDriveSize(doc.size, doc.mimeType),
+      _id: doc.id,
+      _mime: doc.mimeType
     });
   }
 
@@ -2861,7 +2865,155 @@ function _cfRemoveBatchRow(id) {
 }
 
 // Remplit le batch "Contribuer" (1 ou plusieurs fichiers depuis Drive)
-function _fillContribBatchFromDrive(files) {
+
+// ══════════════════════════════════════
+//  FICHIERS : tri alphabétique, doublons, conversion en PDF
+// ══════════════════════════════════════
+function _cmpName(a, b) {
+  return String((a && a.name) || '').localeCompare(String((b && b.name) || ''), 'fr', { numeric: true, sensitivity: 'base' });
+}
+// Nom comparable : sans accents, sans extension, sans « Copie de », sans ponctuation
+function _normName(n) {
+  return String(n || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/\.(pdf|docx?|pptx?|xlsx?|odt|odp|ods|rtf|txt)$/i, '')
+    .replace(/^(copie de|copy of)\s+/i, '')
+    .replace(/[^a-z0-9]+/g, ' ').trim();
+}
+function _fileIdOf(link) {
+  var m = String(link || '').match(/\/d\/([\w-]+)|[?&]id=([\w-]+)/);
+  return m ? (m[1] || m[2]) : '';
+}
+// Tous les fichiers d'une classe + matière (tous types confondus)
+function _allFilesOf(classId, subjectId) {
+  var out = [], b = getClassContent(classId, subjectId) || {};
+  Object.keys(b).forEach(function(k) {
+    var v = b[k];
+    if (Array.isArray(v)) { v.forEach(function(x) { if (x && x.link) out.push(x); }); }
+    else if (v && typeof v === 'object') {
+      Object.keys(v).forEach(function(k2) { if (Array.isArray(v[k2])) v[k2].forEach(function(x) { if (x && x.link) out.push(x); }); });
+    }
+  });
+  return out;
+}
+// Liste d'un type précis (cours, corrigés, séquence…)
+function _listOfType(classId, subjectId, type) {
+  var b = getClassContent(classId, subjectId) || {};
+  if (seqMenuIds(classId, subjectId).includes(type)) {
+    var exo = (b.exercices && !Array.isArray(b.exercices)) ? b.exercices : {};
+    return exo[type] || [];
+  }
+  var key = (type === 'examen') ? 'corriges' : type;
+  return Array.isArray(b[key]) ? b[key] : [];
+}
+// Doublon = même fichier Drive (identifiant) dans la classe/matière, ou même nom normalisé dans la même liste
+function _isDuplicateOf(f, classId, subjectId, type, extra) {
+  var id = f._id || _fileIdOf(f.link), nn = _normName(f.name);
+  var pool = _allFilesOf(classId, subjectId).concat(extra || []);
+  if (id && pool.some(function(x) { return (x._id || _fileIdOf(x.link)) === id; })) return true;
+  var same = _listOfType(classId, subjectId, type).concat(extra || []);
+  return !!nn && same.some(function(x) { return _normName(x.name) === nn; });
+}
+
+// Word / PowerPoint / Excel / Google Docs… → PDF (le PDF est créé dans le Drive de l'enseignant)
+function _needsPdfConversion(mime, name) {
+  mime = String(mime || ''); name = String(name || '');
+  if (/pdf/i.test(mime) || /\.pdf$/i.test(name)) return false;
+  if (/^(image|video|audio)\//.test(mime) || mime === 'application/vnd.google-apps.folder') return false;
+  if (mime.indexOf('application/vnd.google-apps.') === 0) return /document|presentation|spreadsheet/.test(mime);
+  return /word|msword|officedocument|opendocument|rtf|text\/plain|powerpoint|excel|spreadsheet|presentation/i.test(mime) || /\.(docx?|pptx?|xlsx?|odt|odp|ods|rtf|txt)$/i.test(name);
+}
+async function _driveConvertToPdf(id, name, mime) {
+  var token = _driveAccessToken;
+  if (!token) throw new Error('Connexion Google requise');
+  var H = { Authorization: 'Bearer ' + token };
+  var base = String(name || 'document').replace(/\.[A-Za-z0-9]{2,5}$/, '');
+  var workId = id, tmpId = null;
+  mime = String(mime || '');
+  if (mime.indexOf('application/vnd.google-apps.') !== 0) {
+    // 1) copie temporaire convertie au format Google (Docs / Slides / Sheets)
+    var target = 'application/vnd.google-apps.document';
+    if (/presentation|powerpoint|odp/i.test(mime) || /\.(pptx?|odp)$/i.test(name)) target = 'application/vnd.google-apps.presentation';
+    else if (/sheet|excel|ods/i.test(mime) || /\.(xlsx?|ods)$/i.test(name)) target = 'application/vnd.google-apps.spreadsheet';
+    var c = await fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(id) + '/copy?supportsAllDrives=true', {
+      method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, H),
+      body: JSON.stringify({ name: base + ' (temporaire)', mimeType: target })
+    });
+    if (!c.ok) throw new Error('copie refusée (' + c.status + ')');
+    tmpId = (await c.json()).id; workId = tmpId;
+  }
+  try {
+    // 2) export en PDF
+    var ex = await fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(workId) + '/export?mimeType=application%2Fpdf', { headers: H });
+    if (!ex.ok) throw new Error('export refusé (' + ex.status + ')');
+    var blob = await ex.blob();
+    // 3) même dossier que l'original si possible
+    var parents = null;
+    try {
+      var m = await fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(id) + '?fields=parents&supportsAllDrives=true', { headers: H });
+      if (m.ok) { var mj = await m.json(); if (mj.parents && mj.parents.length) parents = mj.parents; }
+    } catch (e) {}
+    // 4) envoi du PDF
+    var send = async function(withParents) {
+      var meta = { name: base + '.pdf', mimeType: 'application/pdf' };
+      if (withParents && parents) meta.parents = parents;
+      var fd = new FormData();
+      fd.append('metadata', new Blob([JSON.stringify(meta)], { type: 'application/json' }));
+      fd.append('file', blob);
+      return fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,size', { method: 'POST', headers: H, body: fd });
+    };
+    var up = await send(true);
+    if (!up.ok && parents) up = await send(false);   // dossier en lecture seule → Mon Drive
+    if (!up.ok) throw new Error('envoi refusé (' + up.status + ')');
+    var out = await up.json();
+    return { id: out.id, name: out.name || (base + '.pdf'), bytes: Number(out.size) || blob.size };
+  } finally {
+    if (tmpId) { try { await fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(tmpId) + '?supportsAllDrives=true', { method: 'DELETE', headers: H }); } catch (e) {} }
+  }
+}
+
+// Passe les fichiers choisis dans Drive : retire les doublons, convertit en PDF, partage
+async function _prepareDriveFiles(files, ctx) {
+  var classId, subjectId, type;
+  if (ctx === 'admin') { classId = _adminClassId; subjectId = _adminSubjectId; type = _adminTypeKey; }
+  else {
+    var g = function(id) { var el = document.getElementById(id); return el ? el.value : ''; };
+    classId = g('cf-class'); subjectId = g('cf-subject') || 'info'; type = g('cf-type');
+  }
+  var out = [], dups = [], failed = [], converted = 0;
+  for (var i = 0; i < files.length; i++) {
+    var f = files[i];
+    var isDup = function(x) { return classId ? _isDuplicateOf(x, classId, subjectId, type, out) : out.some(function(o) { return _normName(o.name) === _normName(x.name); }); };
+    if (isDup(f)) { dups.push(f.name); continue; }
+    if (f._id && _needsPdfConversion(f._mime, f.name)) {
+      showToast('⏳ Conversion en PDF ' + (i + 1) + '/' + files.length + '…');
+      try {
+        var r = await _driveConvertToPdf(f._id, f.name, f._mime);
+        await _driveShareAnyone(r.id);
+        f = { name: r.name, link: 'https://drive.google.com/file/d/' + r.id + '/view?usp=sharing', size: _formatDriveSize(r.bytes, 'application/pdf'), _id: r.id, _mime: 'application/pdf' };
+        converted++;
+        if (isDup(f)) { dups.push(f.name); continue; }
+      } catch (e) {
+        failed.push(f.name);
+        continue;   // on n'ajoute pas un document qui ne serait pas en PDF
+      }
+    }
+    out.push(f);
+  }
+  var msg = [];
+  if (converted) msg.push(converted + ' converti' + (converted > 1 ? 's' : '') + ' en PDF');
+  if (dups.length) msg.push(dups.length + ' doublon' + (dups.length > 1 ? 's' : '') + ' ignoré' + (dups.length > 1 ? 's' : ''));
+  if (failed.length) msg.push(failed.length + ' non converti' + (failed.length > 1 ? 's' : ''));
+  if (msg.length) showToast((failed.length ? '⚠️ ' : '✅ ') + msg.join(' · '));
+  if (dups.length || failed.length) {
+    alert((dups.length ? 'Doublons ignorés (déjà présents) :\n- ' + dups.slice(0, 10).join('\n- ') + '\n\n' : '') +
+          (failed.length ? 'Conversion en PDF impossible (fichier non ajouté) :\n- ' + failed.slice(0, 10).join('\n- ') + '\n\nOuvre-le dans Drive, enregistre-le en PDF (Fichier → Télécharger → PDF) puis choisis le PDF.' : ''));
+  }
+  return out.map(function(x) { return { name: x.name, link: x.link, size: x.size }; });
+}
+async function _fillBatchFromDrive_raw(files) { var r = await _prepareDriveFiles(files, 'admin'); if (r.length) _fillBatchFromDrive_raw(r); }
+async function _fillContribBatchFromDrive(files) { var r = await _prepareDriveFiles(files, 'contrib'); if (r.length) _fillContribBatchFromDrive_raw(r); }
+
+function _fillContribBatchFromDrive_raw(files) {
   if (!files.length) return;
   files.forEach((f) => {
     let id;
@@ -3257,6 +3409,26 @@ let _adminSubjectId = 'info';
 // ── Navigation stack ──────────────────
 // Each entry is a string: 'home' | 'subjects' | 'type' | 'adminPanel'
 const navStack = [];
+let _histDepth = 0;   // nombre d'entrées d'historique ajoutées par l'application
+let _ignorePop = 0;   // popstate à ignorer (retours déclenchés par le code)
+function _pushNav(name) {
+  navStack.push(name);
+  try { history.pushState({ nx: navStack.length }, ''); _histDepth++; } catch (e) {}
+}
+// Ramène la pile (et l'historique du navigateur) à n niveaux
+function _trimNav(n) {
+  var k = navStack.length - n;
+  if (k <= 0) return;
+  navStack.length = n;
+  var d = Math.min(k, _histDepth);
+  if (d > 0) { _histDepth -= d; _ignorePop++; try { history.go(-d); } catch (e) { _ignorePop--; } }
+}
+window.addEventListener('popstate', function() {
+  if (_ignorePop > 0) { _ignorePop--; return; }
+  if (_histDepth > 0) _histDepth--;
+  if (navStack.length === 0) return;
+  _doBack();
+});
 
 // ══════════════════════════════════════
 //  INIT
@@ -3500,7 +3672,7 @@ function updateBreadcrumb(crumbs) {
 //  NAVIGATION
 // ══════════════════════════════════════
 function goHome() {
-  navStack.length = 0;
+  _trimNav(0);
   currentClass = null;
   currentSubject = null;
   currentType  = null;
@@ -3511,8 +3683,13 @@ function goHome() {
   renderClassGrid(CLASSES);
 }
 
-// ← button — always goes to previous logical screen
+// ← button — revient d'UN niveau (même effet que le bouton retour du téléphone)
 async function goBack() {
+  if (navStack.length === 0) { goHome(); return; }
+  if (_histDepth > 0) { history.back(); return; }   // popstate appelle _doBack()
+  await _doBack();
+}
+async function _doBack() {
   if (navStack.length === 0) { goHome(); return; }
   const prev = navStack.pop();
   if (prev === 'home') {
@@ -3527,6 +3704,12 @@ async function goBack() {
   } else {
     goHome();
   }
+}
+// Fil d'Ariane « classe » : retour à la liste des matières en gardant une pile cohérente
+function goToSubjects() {
+  _trimNav(1);
+  currentSubject = null;
+  _showSubjectsScreen();
 }
 
 // Restore the type screen (class content menu) without re-pushing to stack
@@ -3642,7 +3825,7 @@ function _showSubjectsScreen() {
 
 function openSubject(subjectId) {
   if (!currentClass) return;
-  navStack.push('subjects');
+  _pushNav('subjects');
   currentSubject = subjectId;
   _adminSubjectId = subjectId;
   _showTypeScreen();
@@ -3780,14 +3963,14 @@ function switchTab(tab) {
   if (tab === 'home') {
     goHome();
   } else if (tab === 'search') {
-    navStack.length = 0;
+    _trimNav(0);
     showScreen('screen-search');
   } else if (tab === 'contrib') {
-    navStack.length = 0;
+    _trimNav(0);
     _refreshContribTypeOptions();
     showScreen('screen-contrib');
   } else if (tab === 'admin') {
-    navStack.length = 0;
+    _trimNav(0);
     const panelView = document.getElementById('admin-panel-view');
     if (panelView.style.display === 'block') {
       _showAdminPanel();
@@ -3853,7 +4036,7 @@ function filterCycle(cycle, el) {
 //  OPEN CLASS
 // ══════════════════════════════════════
 function openClass(classId) {
-  navStack.push('home');
+  _pushNav('home');
   currentClass = classId;
   currentSubject = null;
   _showSubjectsScreen();
@@ -3914,7 +4097,7 @@ function renderSeqSubmenu(exo) {
 }
 
 function openExoSeq(seqKey) {
-  navStack.push('type');
+  _pushNav('type');
   const cls   = CLASSES.find(c => c.id === currentClass);
   const subj  = SUBJECTS[currentSubject] || { name:'Matière' };
   const data  = getClassContent(currentClass, currentSubject);
@@ -3924,7 +4107,7 @@ function openExoSeq(seqKey) {
   const label = (sm && sm.label) || seqKey;
   _showFileList(label, cls.name + ' · ' + subj.name, files, [
     { label:'Accueil', action:'goHome()' },
-    { label: cls.name, action:'_showSubjectsScreen()' },
+    { label: cls.name, action:'goToSubjects()' },
     { label: subj.name, action:'goBack()' },
     { label, active:true }
   ], { icon: '✏️', kind: 'sequence', seqKey });
@@ -3943,11 +4126,11 @@ function openContent(type) {
   }
 
   if ((ct && ct.kind === 'qcm') || type === 'qcm') {
-    navStack.push('type');
+    _pushNav('type');
     renderQCM(data.qcm || [], cls);
     updateBreadcrumb([
       { label:'Accueil', action:'goHome()' },
-      { label: cls.name, action:'_showSubjectsScreen()' },
+      { label: cls.name, action:'goToSubjects()' },
       { label: subj.name, action:'goBack()' },
       { label: (ct && ct.label) || 'QCM', active:true }
     ]);
@@ -3955,12 +4138,12 @@ function openContent(type) {
     return;
   }
 
-  navStack.push('type');
+  _pushNav('type');
   const label = (ct && ct.label) || type;
   const icon  = (ct && ct.icon) || '📁';
   _showFileList(label, cls.name + ' · ' + subj.name, data[type] || [], [
     { label:'Accueil', action:'goHome()' },
-    { label: cls.name, action:'_showSubjectsScreen()' },
+    { label: cls.name, action:'goToSubjects()' },
     { label: subj.name, action:'goBack()' },
     { label, active:true }
   ], { icon, kind: type });
@@ -4070,9 +4253,7 @@ function _showFileList(title, sub, files, breadcrumb, meta) {
   if (files.length === 0) {
     list.innerHTML = `<div class="empty-state" style="background:rgba(255,255,255,.7);border-radius:16px;padding:36px 20px"><div class="empty-icon">📭</div><p>Aucun fichier disponible pour l'instant.<br><span style="font-size:.75rem">Reviens plus tard ou contribue !</span></p></div>`;
   } else {
-    const sorted = files.slice().sort(function(a, b) {
-      return String(a.name || '').localeCompare(String(b.name || ''), 'fr', { sensitivity: 'base' });
-    });
+    const sorted = files.slice().sort(_cmpName);
     list.innerHTML = sorted.map(function(f, i) { return _fileItemHTML(f, i); }).join('');
   }
   updateBreadcrumb(breadcrumb);
@@ -5038,7 +5219,7 @@ let _qFieldCount   = 0;
 let _batchRowCount = 0;
 
 function adminOpenClass(classId) {
-  navStack.push('adminPanel');
+  _pushNav('adminPanel');
   _adminClassId = classId;
   const cls = CLASSES.find(c => c.id === classId);
   _adminSubjectId = (cls && cls.subjects && cls.subjects[0]) || 'info';
@@ -5050,8 +5231,7 @@ function adminOpenClass(classId) {
 async function _adminGoBack() {
   _adminClassId = null;
   // Remove adminPanel from stack without triggering goBack
-  const idx = navStack.lastIndexOf('adminPanel');
-  if (idx !== -1) navStack.splice(idx, 1);
+  if (navStack[navStack.length - 1] === 'adminPanel') _trimNav(navStack.length - 1);
   await _showAdminPanel();
 }
 
@@ -5143,14 +5323,31 @@ function _adminSetTab(key) {
 }
 
 function _adminFilesSection(files) {
+  // Tri alphabétique en gardant l'index d'origine (suppression) + repérage des doublons
+  const rows = files.map((f, i) => ({ f, i })).sort((a, b) =>
+    _normName(a.f.name).localeCompare(_normName(b.f.name), 'fr', { numeric: true, sensitivity: 'base' }) || _cmpName(a.f, b.f));
+  const seen = {};
+  rows.forEach(r => {
+    const ks = [_normName(r.f.name), _fileIdOf(r.f.link)].filter(Boolean);
+    r.keys = ks;
+    ks.forEach(k => { seen[k] = (seen[k] || 0) + 1; });
+  });
+  rows.forEach(r => { r.dup = r.keys.some(k => seen[k] > 1); });
+  const nDup = rows.filter(r => r.dup).length;
+  const esc = (t) => String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const existing = files.length === 0
     ? `<div class="empty-state"><div class="empty-icon">📭</div><p>Aucun fichier</p></div>`
-    : files.map((f, i) => `
-      <div class="file-item" style="margin-bottom:8px">
+    : rows.map(({ f, i, dup }) => `
+      <div class="file-item" style="margin-bottom:8px;${dup ? 'border:1.5px solid #f59e0b;background:#fffbeb' : ''}">
         <div class="file-icon pdf">📄</div>
-        <div class="file-info"><h4>${f.name}</h4><p>${f.size}</p></div>
+        <div class="file-info"><h4>${esc(f.name)}</h4><p>${esc(f.size)}${dup ? ' · <b style="color:#b45309">⚠️ Doublon</b>' : ''}</p></div>
         <button type="button" class="btn-sm" style="background:rgba(239,68,68,.12)!important;color:#dc2626!important" onclick="_adminDeleteFile(${i})" aria-label="Supprimer">🗑</button>
       </div>`).join('');
+  const dupBar = nDup
+    ? `<div style="background:#fffbeb;border:1.5px solid #f59e0b;border-radius:12px;padding:12px;margin-bottom:12px;font-size:.85rem;color:#92400e">
+         ⚠️ <b>${nDup} fichier${nDup > 1 ? 's' : ''} en doublon</b> dans cette liste (surlignés en jaune).
+         <button type="button" onclick="_adminRemoveDuplicates()" style="display:block;width:100%;margin-top:8px;min-height:44px;border:0;border-radius:12px;background:#f59e0b;color:#fff;font-weight:700;cursor:pointer">🧹 Supprimer les doublons (garder 1 exemplaire)</button>
+       </div>` : '';
 
   return `
     <div style="background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:14px;margin-bottom:14px">
@@ -5166,8 +5363,32 @@ function _adminFilesSection(files) {
       </button>
       <button class="qcm-submit" onclick="_adminSaveBatch()">✅ Enregistrer</button>
     </div>
-    <div class="section-title">Fichiers existants (${files.length})</div>
+    <div class="section-title">Fichiers existants (${files.length}) · A → Z</div>
+    ${dupBar}
     ${existing}`;
+}
+
+async function _adminRemoveDuplicates() {
+  const SEQ_KEYS = seqMenuIds(_adminClassId, _adminSubjectId);
+  const bucket = getClassContent(_adminClassId, _adminSubjectId);
+  let list;
+  if (SEQ_KEYS.includes(_adminTypeKey)) list = bucket.exercices && bucket.exercices[_adminTypeKey];
+  else list = bucket[_adminTypeKey];
+  if (!Array.isArray(list)) return;
+  const seen = new Set(), keep = [];
+  list.forEach(f => {
+    const ks = [_normName(f.name), _fileIdOf(f.link)].filter(Boolean);
+    if (ks.some(k => seen.has(k))) return;
+    ks.forEach(k => seen.add(k));
+    keep.push(f);
+  });
+  const removed = list.length - keep.length;
+  if (!removed) { showToast('Aucun doublon.'); return; }
+  if (!confirm('Supprimer ' + removed + ' doublon(s) ? Un exemplaire de chaque fichier sera conservé.')) return;
+  list.length = 0; keep.forEach(f => list.push(f));
+  await saveContent();
+  showToast('🧹 ' + removed + ' doublon(s) supprimé(s)');
+  _renderAdminEditor();
 }
 
 function _initBatch() {
@@ -5208,6 +5429,7 @@ function _removeBatchRow(id) {
 async function _adminSaveBatch() {
   const SEQ_KEYS = seqMenuIds(_adminClassId, _adminSubjectId);
   let added = 0;
+  const skipped = [];
   for (let i = 1; i <= _batchRowCount; i++) {
     const nameEl = document.getElementById(`bn-${i}`);
     const linkEl = document.getElementById(`bl-${i}`);
@@ -5217,6 +5439,7 @@ async function _adminSaveBatch() {
     const link = linkEl.value.trim();
     const size = sizeEl.value.trim() || 'PDF';
     if (!name || !link) continue;
+    if (_isDuplicateOf({ name, link }, _adminClassId, _adminSubjectId, _adminTypeKey)) { skipped.push(name); continue; }
     const entry = { name, link, size, tag:'new' };
     const bucket = getClassContent(_adminClassId, _adminSubjectId);
     if (SEQ_KEYS.includes(_adminTypeKey)) {
@@ -5231,9 +5454,9 @@ async function _adminSaveBatch() {
     }
     added++;
   }
-  if (added === 0) { showToast('⚠️ Remplis au moins un nom et un lien'); return; }
+  if (added === 0) { showToast(skipped.length ? '⚠️ ' + skipped.length + ' doublon(s) ignoré(s) : déjà présent(s)' : '⚠️ Remplis au moins un nom et un lien'); return; }
   await saveContent();
-  showToast(`✅ ${added} fichier${added>1?'s':''} enregistré${added>1?'s':''}!`);
+  showToast(`✅ ${added} fichier${added>1?'s':''} enregistré${added>1?'s':''}!` + (skipped.length ? ` · ${skipped.length} doublon(s) ignoré(s)` : ''));
   _renderAdminEditor();
 }
 
@@ -5544,6 +5767,10 @@ async function _acceptContrib(id) {
   const sid = c.subject || 'info';
   const SEQ_KEYS = seqMenuIds(c.classId, sid);
   const entry = { name: c.name, link: c.link, size: 'PDF', tag: 'new' };
+  if (_isDuplicateOf(entry, c.classId, sid, c.type)) {
+    showToast('⚠️ Doublon : ce fichier existe déjà dans cette liste. Refuse la contribution.');
+    return;
+  }
   const bucket = getClassContent(c.classId, sid);
 
   if (SEQ_KEYS.includes(c.type)) {
