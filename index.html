@@ -1962,6 +1962,15 @@ button:focus-visible,.dl-btn:focus-visible,.back-btn:focus-visible,.home-btn:foc
 #dah-close{border:1.5px solid #c7d2fe!important;color:#4338ca!important}
 #nexora-ai-modal button:not(#ai-sum-go):not(#ai-corr-go){min-width:44px;min-height:44px}
 
+
+/* Contributions (espace Gérer) : textes et boutons Accepter / Refuser */
+.pc-meta{font-size:.75rem;color:var(--muted,#64748b);font-weight:600;margin-bottom:4px}
+.pc-name{font-weight:700;font-size:.98rem;margin-bottom:4px;word-break:break-word}
+.pc-sub{font-size:.8rem;color:var(--muted,#64748b);margin-bottom:10px;line-height:1.5}
+.pc-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.pc-btn-accept,.pc-btn-reject{min-height:48px;border-radius:14px;font-family:'Outfit',sans-serif;font-weight:700;font-size:.9rem;cursor:pointer;box-sizing:border-box}
+.pc-btn-accept{border:0;background:#16a34a;color:#fff}
+.pc-btn-reject{border:1.5px solid #fca5a5;background:#fff;color:#dc2626}
 /* Navigation du bas : zone tactile régulière */
 .nav-item{justify-content:center;gap:3px;cursor:pointer}
 </style>
@@ -2021,6 +2030,7 @@ button:focus-visible,.dl-btn:focus-visible,.back-btn:focus-visible,.home-btn:foc
     <span class="search-icon">🔍</span>
     <input type="text" placeholder="Rechercher un cours, exercice…" id="search-input" oninput="handleSearch(this.value)">
   </div>
+  <div id="nx-review-card"></div>
   <div id="nx-install"><div style="font-size:1.8rem">📲</div><div class="t"><b>Installer NEXORA</b>Ouvre l'application d'un seul toucher, même sans Internet.</div><button class="go" type="button" onclick="nxInstall()">Installer</button><button class="x" type="button" onclick="nxInstallDismiss()" aria-label="Fermer">✕</button></div>
 
   <div class="section-title">Choisir un niveau</div>
@@ -2241,7 +2251,7 @@ button:focus-visible,.dl-btn:focus-visible,.back-btn:focus-visible,.home-btn:foc
 </nav>
 
 <footer class="app-footer">
-  Préparé par <strong>ABANA JIMMY</strong> · v16 déc. 9
+  Préparé par <strong>ABANA JIMMY</strong> · v17 déc. 9
 </footer>
 
 <div class="toast" id="toast"></div>
@@ -3438,6 +3448,9 @@ async function init() {
   renderClassGrid(CLASSES);
   refreshContribBadge();
   _cfInitBatch();
+  loadSearchIndex();
+  _renderReviewCard();
+  _handleDeepLink();
 }
 
 // ══════════════════════════════════════
@@ -4283,7 +4296,7 @@ async function nexoraAI(payload) {
   var data = {};
   try { data = await res.json(); } catch (e) {}
   if (!res.ok) throw new Error(data.error || ('Erreur IA (' + res.status + ')'));
-  try { if (['summary', 'tutor', 'correction', 'copy'].indexOf(payload.mode) !== -1) _statEvt('ai', payload.mode, payload.fileId || ''); } catch (e) {}
+  try { if (['summary', 'tutor', 'correction', 'copy', 'cards'].indexOf(payload.mode) !== -1) _statEvt('ai', payload.mode, payload.fileId || ''); } catch (e) {}
   return data.text || '';
 }
 
@@ -4423,22 +4436,25 @@ function _aiMakeWord(title, subtitle, text, opts) {
 // ══════════════════════════════════════
 //  RÉSUMÉ AUDIO : lecture à voix haute (synthèse vocale du téléphone, gratuite)
 // ══════════════════════════════════════
-var _tts = { chunks: [], i: 0, rate: 1, playing: false, token: 0, voice: null, src: null, uis: [] };
+var _tts = { chunks: [], i: 0, rate: 1, playing: false, token: 0, voice: null, src: null, uis: [], lang: 'fr' };
 function _ttsSupported() { return 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window; }
 function _ttsPickVoice() {
   try {
     var vs = speechSynthesis.getVoices() || [];
-    var fr = vs.filter(function(v) { return /^fr/i.test(v.lang); });
+    var en = _tts.lang === 'en';
+    var fr = vs.filter(function(v) { return en ? /^en/i.test(v.lang) : /^fr/i.test(v.lang); });
     _tts.hasVoices = vs.length > 0; _tts.hasFr = fr.length > 0;
-    _tts.voice = fr.find(function(v) { return /fr[-_]CM/i.test(v.lang); }) || fr.find(function(v) { return /fr[-_]FR/i.test(v.lang) && v.localService; }) || fr.find(function(v) { return /fr[-_]FR/i.test(v.lang); }) || fr[0] || null;
+    _tts.voice = en
+      ? (fr.find(function(v) { return /en[-_](GB|US)/i.test(v.lang) && v.localService; }) || fr[0] || null)
+      : (fr.find(function(v) { return /fr[-_]CM/i.test(v.lang); }) || fr.find(function(v) { return /fr[-_]FR/i.test(v.lang) && v.localService; }) || fr.find(function(v) { return /fr[-_]FR/i.test(v.lang); }) || fr[0] || null);
   } catch (e) {}
 }
 if (_ttsSupported()) { _ttsPickVoice(); try { speechSynthesis.addEventListener('voiceschanged', _ttsPickVoice); } catch (e) {} }
 // Texte → phrases lisibles (sans Markdown, sans émojis)
-function _ttsClean(t) {
+function _ttsClean(t, lang) {
   var lines = String(t || '').replace(/\r/g, '').split('\n').map(function(l) {
     l = l.replace(/^\s*#{1,4}\s*/, '').replace(/^\s*[-*•]\s+/, '').replace(/\*\*|__|`/g, '')
-      .replace(/->|→|=>|⇒/g, ' donne ').replace(/≤/g, ' inférieur ou égal à ').replace(/≥/g, ' supérieur ou égal à ')
+      .replace(/->|→|=>|⇒/g, lang === 'en' ? ' gives ' : ' donne ').replace(/≤/g, lang === 'en' ? ' less than or equal to ' : ' inférieur ou égal à ').replace(/≥/g, lang === 'en' ? ' greater than or equal to ' : ' supérieur ou égal à ')
       .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{2B50}]/gu, '').replace(/\s+/g, ' ').trim();
     if (l && !/[.!?…:;]$/.test(l)) l += '.';
     return l;
@@ -4446,7 +4462,7 @@ function _ttsClean(t) {
   return lines.join(' ');
 }
 function _ttsChunks(text) {
-  var raw = _ttsClean(text).match(/[^.!?…]+[.!?…]*\s*/g) || [], out = [];
+  var raw = _ttsClean(text, _tts.lang).match(/[^.!?…]+[.!?…]*\s*/g) || [], out = [];
   raw.forEach(function(x) {
     x = x.trim(); if (!x) return;
     while (x.length > 220) {            // phrase trop longue : on coupe à une virgule ou un espace
@@ -4462,7 +4478,7 @@ function _ttsSpeak(i, token) {
   setTimeout(function() {
     if (token !== _tts.token || !_tts.playing) return;
     var u = new SpeechSynthesisUtterance(_tts.chunks[i]);
-    u.lang = _tts.voice ? _tts.voice.lang : 'fr-FR';
+    u.lang = _tts.voice ? _tts.voice.lang : (_tts.lang === 'en' ? 'en-US' : 'fr-FR');
     if (_tts.voice) u.voice = _tts.voice;
     u.rate = _tts.rate;
     u.onend = function() {
@@ -4478,14 +4494,15 @@ function _ttsSpeak(i, token) {
     try { speechSynthesis.speak(u); } catch (e) { _tts.playing = false; _ttsNotify(); }
   }, 60);
 }
-function _ttsStart(text, src) {
+function _ttsStart(text, src, lang) {
+  _tts.lang = lang === 'en' ? 'en' : 'fr';
   if (!_ttsSupported()) { showToast('🔇 Lecture audio non disponible sur ce navigateur'); return; }
   try { speechSynthesis.cancel(); } catch (e) {}
   _ttsPickVoice();
   _tts.chunks = _ttsChunks(text); _tts.i = 0; _tts.src = src || null;
   if (!_tts.chunks.length) { showToast('Rien à lire'); return; }
   _tts.playing = true; _tts.token++; _ttsNotify(); _ttsSpeak(0, _tts.token);
-  if (_tts.hasVoices && !_tts.hasFr) showToast('ℹ️ Pas de voix française installée : Paramètres → Synthèse vocale');
+  if (_tts.hasVoices && !_tts.hasFr) showToast(_tts.lang === 'en' ? 'ℹ️ No English voice installed: Settings → Text-to-speech' : 'ℹ️ Pas de voix française installée : Paramètres → Synthèse vocale');
 }
 function _ttsPause() { if (!_tts.playing) return; _tts.playing = false; _tts.token++; try { speechSynthesis.cancel(); } catch (e) {} _ttsNotify(); }
 function _ttsResume() { if (_tts.playing || !_tts.chunks.length) return; _tts.playing = true; _tts.token++; _ttsNotify(); _ttsSpeak(_tts.i, _tts.token); }
@@ -4502,7 +4519,7 @@ function _ttsSetRate(r) {
   _ttsNotify();
 }
 // Lecteur complet (résumé / correction)
-function _ttsPlayer(getText) {
+function _ttsPlayer(getText, getLang) {
   var root = document.createElement('div');
   if (!_ttsSupported()) { root.innerHTML = '<div style="font-size:.8rem;color:#94a3b8;margin:0 0 10px">🔇 Lecture audio non disponible sur ce navigateur.</div>'; return root; }
   var b = 'min-width:44px;min-height:44px;border:1.5px solid #c7d2fe;border-radius:12px;background:#fff;color:#4338ca;font-weight:700;cursor:pointer;font-size:1rem;padding:0 10px';
@@ -4535,7 +4552,7 @@ function _ttsPlayer(getText) {
   q('play').onclick = function() {
     if (_tts.src === root && _tts.playing) _ttsPause();
     else if (_tts.src === root && _tts.chunks.length) _ttsResume();
-    else _ttsStart(getText(), root);
+    else _ttsStart(getText(), root, getLang ? getLang() : 'fr');
   };
   q('prev').onclick = function() { if (_tts.src === root) _ttsSeek(-1); };
   q('next').onclick = function() { if (_tts.src === root) _ttsSeek(1); };
@@ -4733,7 +4750,7 @@ async function _showAdminDashboard(period) {
   // IA
   var tutor = Object.keys(cur.t || {}).map(function(id) { return { n: cur.t[id], f: idx.files[id] }; }).filter(function(x) { return x.f; }).sort(function(a, b) { return b.n - a.n; }).slice(0, 5);
   html += card('🤖 Utilisation de l’IA',
-    '<div style="font-size:.85rem;line-height:1.8">📝 ' + (ai.summary || 0) + ' résumés · 💬 ' + (ai.tutor || 0) + ' questions au tuteur · 🤖 ' + (ai.correction || 0) + ' corrections · 📷 ' + (ai.copy || 0) + ' copies</div>' +
+    '<div style="font-size:.85rem;line-height:1.8">📝 ' + (ai.summary || 0) + ' résumés · 💬 ' + (ai.tutor || 0) + ' questions au tuteur · 🤖 ' + (ai.correction || 0) + ' corrections · 📷 ' + (ai.copy || 0) + ' copies · 🧠 ' + (ai.cards || 0) + ' jeux de fiches</div>' +
     (tutor.length ? '<div style="margin-top:10px;font-weight:700;font-size:.82rem;color:#475569">Cours qui suscitent le plus de questions (notions à reprendre en classe ?)</div>' + tutor.map(function(x) { return '<div style="padding:6px 0;border-top:1px solid #f1f5f9;font-size:.83rem">' + esc(x.f.name) + ' <span style="color:#64748b">— ' + x.n + ' question' + (x.n > 1 ? 's' : '') + '</span></div>'; }).join('') : ''));
 
   // QCM ratés
@@ -4889,6 +4906,362 @@ async function _egDownload(fmt, btn) {
   btn.disabled = false; btn.textContent = old;
 }
 
+
+// ══════════════════════════════════════
+//  LIEN DIRECT + QR CODE PAR DOCUMENT
+// ══════════════════════════════════════
+function openDocShare(name, encLink) {
+  var link = ''; try { link = decodeURIComponent(encLink || ''); } catch (e) {}
+  var id = _fileIdOf(link);
+  var url = _shareUrl() + (id ? '#d=' + id : '');
+  var online = location.protocol !== 'file:';
+  var text = '📄 ' + name + ' — NEXORA : ' + url;
+  var b = 'min-height:48px;border-radius:14px;font-weight:700;cursor:pointer;font-size:.95rem;border:1.5px solid #c7d2fe;background:#fff;color:#4338ca;width:100%';
+  _aiModal('🔗 Partager ce document',
+    '<p style="margin:0 0 10px;font-weight:700;font-size:.92rem">' + _escHtml(name) + '</p>' +
+    (online ? '<div style="text-align:center;margin:6px 0 12px"><img id="ds-qr" alt="QR code" width="200" height="200" style="border:1px solid #e2e8f0;border-radius:12px;padding:6px;background:#fff" src="https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=4&data=' + encodeURIComponent(url) + '" onerror="this.style.display=\'none\'"><div style="font-size:.75rem;color:#64748b;margin-top:6px">Scanne pour ouvrir ce document</div></div>' : '<p style="color:#b45309;font-size:.82rem">⚠️ Publie d’abord l’application en ligne : ce lien ne marche pas depuis un fichier local.</p>') +
+    '<div style="font-size:.76rem;word-break:break-all;background:#f1f5f9;border-radius:10px;padding:10px;margin-bottom:12px;color:#334155">' + _escHtml(url) + '</div>' +
+    '<div style="display:grid;gap:8px">' +
+      '<button type="button" id="ds-wa" style="' + b + ';background:#16a34a;color:#fff;border:0">🟢 Envoyer par WhatsApp</button>' +
+      '<button type="button" id="ds-copy" style="' + b + '">📋 Copier le lien</button>' +
+      (navigator.share ? '<button type="button" id="ds-native" style="' + b + '">📤 Autres applications</button>' : '') +
+    '</div>');
+  document.getElementById('ds-wa').onclick = function() { window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank'); };
+  document.getElementById('ds-copy').onclick = function() { try { navigator.clipboard.writeText(url).then(function() { showToast('📋 Lien copié'); }); } catch (e) { showToast('Copie impossible'); } };
+  var nb = document.getElementById('ds-native'); if (nb) nb.onclick = function() { navigator.share({ title: name, text: '📄 ' + name, url: url }).catch(function() {}); };
+}
+// Retrouve la classe, la matière et la liste qui contiennent un fichier
+function _locateFile(id) {
+  for (var i = 0; i < CLASSES.length; i++) {
+    var cls = CLASSES[i], subs = cls.subjects || ['info'];
+    for (var j = 0; j < subs.length; j++) {
+      var b = getClassContent(cls.id, subs[j]) || {};
+      var has = function(arr) { return Array.isArray(arr) && arr.some(function(f) { return f && _fileIdOf(f.link) === id; }); };
+      if (has(b.cours)) return { classId: cls.id, subjectId: subs[j], type: 'cours' };
+      if (has(b.corriges)) return { classId: cls.id, subjectId: subs[j], type: 'corriges' };
+      var exo = b.exercices;
+      if (exo && !Array.isArray(exo)) { var ks = Object.keys(exo); for (var k = 0; k < ks.length; k++) if (has(exo[ks[k]])) return { classId: cls.id, subjectId: subs[j], type: ks[k], exo: true }; }
+    }
+  }
+  return null;
+}
+function _handleDeepLink() {
+  var m = (location.hash || '').match(/^#d=([\w-]+)/);
+  if (!m) return;
+  var id = m[1], loc = _locateFile(id);
+  try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+  if (!loc) { showToast('📄 Document introuvable (il a peut-être été retiré)'); return; }
+  try {
+    openClass(loc.classId); openSubject(loc.subjectId);
+    if (loc.exo) openExoSeq(loc.type); else openContent(loc.type);
+    setTimeout(function() {
+      var el = document.querySelector('[data-fid="' + id + '"]');
+      if (el) { el.scrollIntoView({ block: 'center' }); el.style.outline = '3px solid #6366f1'; setTimeout(function() { el.style.outline = ''; }, 3000); }
+    }, 400);
+  } catch (e) {}
+}
+
+// ══════════════════════════════════════
+//  RECHERCHE DANS LE CONTENU DES DOCUMENTS
+// ══════════════════════════════════════
+window._searchIdx = {};
+async function loadSearchIndex() {
+  try { var d = await _nxGetDoc('search_index'); if (d.exists && d.data().payload) window._searchIdx = JSON.parse(d.data().payload) || {}; } catch (e) {}
+}
+function _sn(t) { return String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim(); }
+function handleSearch(query) {
+  var el = document.getElementById('search-results');
+  if (!String(query || '').trim()) { el.innerHTML = ''; return; }
+  var qn = _sn(query), toks = qn.split(' ').filter(function(t) { return t.length > 1; });
+  if (!toks.length) toks = [qn];
+  var results = [];
+  CLASSES.forEach(function(cls) {
+    (cls.subjects || ['info']).forEach(function(sid) {
+      var data = getClassContent(cls.id, sid) || {}, subjName = _dashSubj(sid);
+      var push = function(type, f) {
+        if (!f || !f.name) return;
+        var nameN = _sn(f.name), id = _fileIdOf(f.link), ix = window._searchIdx[id];
+        var nameHit = nameN.indexOf(qn) !== -1 || toks.every(function(t) { return nameN.indexOf(t) !== -1; });
+        var cText = ix ? _sn((ix.k || '') + ' ' + (ix.s || '')) : '', hits = toks.filter(function(t) { return cText.indexOf(t) !== -1; }).length;
+        var cHit = !!ix && hits > 0 && (hits === toks.length || (toks.length > 2 && hits >= toks.length - 1));
+        if (nameHit || cHit) results.push({ cls: cls, type: subjName + ' · ' + type, file: f, score: nameHit ? 100 : 50 + hits, snippet: (!nameHit && ix) ? ix.s : '' });
+      };
+      (data.cours || []).forEach(function(f) { push('Cours', f); });
+      (data.corriges || []).forEach(function(f) { push('Corrigés', f); });
+      var exo = data.exercices || {};
+      if (!Array.isArray(exo)) Object.keys(exo).forEach(function(k) { var sm = getSeqMenus(cls.id, sid).find(function(x) { return x.id === k; }); (exo[k] || []).forEach(function(f) { push('Exercices · ' + ((sm && sm.label) || k), f); }); });
+      else exo.forEach(function(f) { push('Exercices', f); });
+    });
+  });
+  results.sort(function(a, b) { return b.score - a.score || _cmpName(a.file, b.file); });
+  results = results.slice(0, 40);
+  if (!results.length) { el.innerHTML = '<div class="empty-state"><div class="empty-icon">🔍</div><p>Aucun résultat pour « ' + _escHtml(query) + ' »</p></div>'; return; }
+  el.innerHTML = results.map(function(r) {
+    var enc = encodeURIComponent(r.file.link), encN = encodeURIComponent(r.file.name);
+    return '<div class="file-item" data-fid="' + _fileIdOf(r.file.link) + '">' +
+      '<div class="file-icon pdf">📄</div>' +
+      '<div class="file-info" onclick="openFile(\'' + enc + '\',\'' + encN + '\')"><h4>' + _escHtml(r.file.name) + '</h4>' +
+      '<p>' + _escHtml(r.cls.name + ' · ' + r.type + ' · ' + (r.file.size || '')) + '</p>' +
+      (r.snippet ? '<p style="color:#4338ca;margin-top:4px">🔎 Trouvé dans le contenu : ' + _escHtml(String(r.snippet).slice(0, 140)) + '</p>' : '') + '</div>' +
+      '<div class="file-actions">' +
+        '<button type="button" class="dl-btn" onclick="openFile(\'' + enc + '\',\'' + encN + '\')" title="Ouvrir"><span class="ic">↗</span>Ouvrir</button>' +
+        '<button type="button" class="dl-btn dl-btn-green" onclick="downloadFile(\'' + enc + '\')" title="Télécharger"><span class="ic">⬇</span>Télécharger</button>' +
+      '</div></div>';
+  }).join('');
+}
+// ── Indexation (espace enseignant) : l'IA lit chaque document une fois ──
+var _idx = { running: false, stop: false };
+function _idxFiles() {
+  var out = [], seen = {};
+  CLASSES.forEach(function(cls) { (cls.subjects || ['info']).forEach(function(sid) {
+    _allFilesOf(cls.id, sid).forEach(function(f) { var id = _fileIdOf(f.link); if (!id || seen[id]) return; seen[id] = 1; out.push({ id: id, name: f.name, link: f.link, className: cls.name, subject: _dashSubj(sid) }); });
+  }); });
+  return out;
+}
+function _showAdminIndexer() {
+  var panel = document.getElementById('admin-panel-view');
+  var all = _idxFiles(), done = all.filter(function(f) { return window._searchIdx[f.id]; }).length;
+  panel.innerHTML =
+    '<button type="button" onclick="_idx.stop=true;_showAdminPanel()" style="min-height:44px;border:0;background:none;color:#4338ca;font-weight:700;cursor:pointer;padding:0 4px">← Retour</button>' +
+    '<h2 style="font-family:Syne,sans-serif;font-size:1.2rem;font-weight:800;margin:4px 0 8px">🔎 Recherche dans le contenu</h2>' +
+    '<p style="font-size:.85rem;color:#475569;line-height:1.5">L’IA lit chaque document une seule fois et mémorise ses mots-clés. Ensuite, les élèves retrouvent un cours en tapant une notion (« mémoire vive », « boucle pour »…), même si ce mot n’est pas dans le titre.</p>' +
+    '<div style="background:#eef2ff;border-radius:12px;padding:14px;margin:14px 0"><div style="font-size:.85rem" id="idx-count"><b>' + done + '</b> / ' + all.length + ' documents indexés</div>' +
+      '<div style="height:8px;background:#dbe0ff;border-radius:4px;margin-top:8px;overflow:hidden"><div id="idx-bar" style="height:100%;width:' + (all.length ? Math.round(done / all.length * 100) : 0) + '%;background:#4f46e5;transition:width .3s"></div></div>' +
+      '<div id="idx-log" style="font-size:.76rem;color:#64748b;margin-top:8px;min-height:18px"></div></div>' +
+    '<button type="button" id="idx-go" style="width:100%;min-height:50px;border:0;border-radius:14px;background:#4f46e5;color:#fff;font-weight:700;font-size:1rem;cursor:pointer">' + (done ? '▶ Reprendre l’indexation' : '▶ Lancer l’indexation') + '</button>' +
+    '<button type="button" id="idx-stop" style="width:100%;min-height:46px;margin-top:8px;border:1.5px solid #c7d2fe;border-radius:14px;background:#fff;color:#4338ca;font-weight:700;cursor:pointer;display:none">⏹ Arrêter</button>' +
+    '<p style="font-size:.72rem;color:#94a3b8;margin-top:12px;line-height:1.5">Compte environ 5 secondes par document. Tu peux arrêter et reprendre : les documents déjà lus ne sont pas relus. Seuls les nouveaux documents seront à indexer plus tard.</p>';
+  document.getElementById('idx-go').onclick = _idxRun;
+  document.getElementById('idx-stop').onclick = function() { _idx.stop = true; };
+}
+async function _idxSave() {
+  if (!_nxCanWrite()) return;
+  try { await db.collection('infoclasse').doc('search_index').set({ payload: JSON.stringify(window._searchIdx) }); } catch (e) { showToast('❌ Sauvegarde de l’index impossible'); }
+}
+async function _idxRun() {
+  if (_idx.running) return;
+  _idx.running = true; _idx.stop = false;
+  var go = document.getElementById('idx-go'), stopB = document.getElementById('idx-stop');
+  go.style.display = 'none'; stopB.style.display = 'block';
+  var $ = function(id) { return document.getElementById(id); };
+  var todo = _idxFiles().filter(function(f) { return !window._searchIdx[f.id]; });
+  var all = _idxFiles().length, errors = [], sleep = function(ms) { return new Promise(function(r) { setTimeout(r, ms); }); };
+  for (var i = 0; i < todo.length && !_idx.stop; i++) {
+    var f = todo[i], tries = 0, ok = false;
+    while (!ok && tries < 3 && !_idx.stop) {
+      tries++;
+      if ($('idx-log')) $('idx-log').textContent = '📖 Lecture : ' + f.name + (tries > 1 ? ' (nouvel essai)' : '');
+      try {
+        var text = await nexoraAI({ mode: 'index', title: f.name, className: f.className, subject: f.subject, fileId: f.id, fileUrl: f.link });
+        var j = JSON.parse(text);
+        window._searchIdx[f.id] = { n: f.name, s: String(j.resume || '').slice(0, 300), k: (Array.isArray(j.mots_cles) ? j.mots_cles : []).join(', ').slice(0, 900) };
+        ok = true;
+      } catch (e) {
+        var msg = String((e && e.message) || e);
+        if (/Trop de demandes|quota|rate|429|resource/i.test(msg) && tries < 3) { if ($('idx-log')) $('idx-log').textContent = '⏳ Pause de 40 s (limite de l’IA)…'; await sleep(40000); }
+        else { errors.push(f.name + ' : ' + msg.slice(0, 80)); break; }
+      }
+    }
+    var done = all - todo.length + (i + 1) - errors.length;
+    if ($('idx-count')) $('idx-count').innerHTML = '<b>' + Math.min(all, done) + '</b> / ' + all + ' documents indexés';
+    if ($('idx-bar')) $('idx-bar').style.width = Math.round(Math.min(all, done) / Math.max(1, all) * 100) + '%';
+    if ((i + 1) % 5 === 0) await _idxSave();
+    if (ok) await sleep(5000);
+  }
+  await _idxSave();
+  _idx.running = false;
+  if ($('idx-go')) { $('idx-go').style.display = 'block'; $('idx-go').textContent = '▶ Reprendre l’indexation'; $('idx-stop').style.display = 'none'; }
+  if ($('idx-log')) $('idx-log').innerHTML = (_idx.stop ? '⏹ Arrêté. ' : '✅ Terminé. ') + (errors.length ? errors.length + ' document(s) illisible(s) :<br>' + errors.slice(0, 8).map(_escHtml).join('<br>') : '');
+}
+
+// ══════════════════════════════════════
+//  CONTRIBUTIONS : suggestion de classement + quasi-doublons
+// ══════════════════════════════════════
+var _cSug = {};
+function _tokSet(t) { var o = {}; _sn(t).split(' ').filter(function(x) { return x.length > 1; }).forEach(function(x) { o[x] = 1; }); return o; }
+function _jaccard(a, b) {
+  var ka = Object.keys(a), kb = Object.keys(b); if (!ka.length || !kb.length) return 0;
+  var inter = ka.filter(function(k) { return b[k]; }).length;
+  return inter / (ka.length + kb.length - inter);
+}
+// Fichier existant qui ressemble au nouveau (par le nom, et par les mots-clés si l'index existe)
+function _similarFiles(name, kw, classId, sid) {
+  var best = null, nameSet = _tokSet(_normName(name)), kwSet = kw && kw.length ? _tokSet(kw.join(' ')) : null;
+  _allFilesOf(classId, sid).forEach(function(f) {
+    var sc = _jaccard(nameSet, _tokSet(_normName(f.name)));
+    var ix = window._searchIdx[_fileIdOf(f.link)];
+    if (kwSet && ix && ix.k) sc = Math.max(sc, _jaccard(kwSet, _tokSet(ix.k)));
+    if (sc >= 0.6 && (!best || sc > best.score)) best = { f: f, score: sc };
+  });
+  return best;
+}
+function _contribExtra(c) {
+  if (c.status !== 'pending') return '';
+  var sid = c.subject || 'info', esc = _escHtml, html = '';
+  var sg = _cSug[c.id], sim = _similarFiles(c.name, sg && sg.kw, c.classId, sid);
+  if (sim) html += '<div style="background:#fffbeb;border:1.5px solid #f59e0b;border-radius:10px;padding:8px 10px;margin:8px 0;font-size:.8rem;color:#92400e">⚠️ Ressemble à « ' + esc(sim.f.name) + ' » (' + Math.round(sim.score * 100) + ' %) : vérifie que ce n’est pas un doublon.</div>';
+  if (sg) {
+    var cls = CLASSES.find(function(x) { return x.id === sg.classId; });
+    var tl = sg.type === 'cours' ? 'Cours' : sg.type === 'corriges' ? 'Corrigé' : sg.type === 'examen' ? 'Examen / évaluation' : 'Exercices — ' + ((SEQ_MENUS.find(function(m) { return m.id === sg.type; }) || {}).label || sg.type);
+    var same = sg.classId === c.classId && sg.subjectId === (c.subject || 'info') && sg.type === c.type;
+    html += '<div style="background:#eef2ff;border-radius:10px;padding:10px;margin:8px 0;font-size:.82rem;color:#312e81"><b>✨ Suggestion IA</b> (confiance ' + sg.conf + ' %)<br>' +
+      esc((cls ? cls.name : sg.classId) + ' · ' + _dashSubj(sg.subjectId) + ' · ' + tl) + '<br><span style="color:#64748b">' + esc(sg.reason) + '</span>' +
+      (same ? '<br><b>✅ Déjà classé ainsi.</b>' : '<button type="button" onclick="_applyContribSug(\'' + c.id + '\')" style="display:block;width:100%;margin-top:8px;min-height:42px;border:0;border-radius:10px;background:#4f46e5;color:#fff;font-weight:700;cursor:pointer">Appliquer ce classement</button>') + '</div>';
+  } else {
+    html += '<button type="button" onclick="_aiClassifyContrib(\'' + c.id + '\')" style="display:block;width:100%;margin:8px 0;min-height:42px;border:1.5px solid #c7d2fe;border-radius:10px;background:#fff;color:#4338ca;font-weight:700;cursor:pointer">✨ Suggérer le classement (IA)</button>';
+  }
+  return html;
+}
+async function _aiClassifyContrib(id) {
+  var list = await loadContribs(), c = list.find(function(x) { return x.id === id; });
+  if (!c) return;
+  showToast('⏳ L’IA lit le document…');
+  var types = [{ id: 'cours', label: 'Cours' }, { id: 'corriges', label: 'Corrigés' }, { id: 'examen', label: 'Examen / évaluation (énoncé)' }].concat((SEQ_MENUS || []).map(function(m) { return { id: m.id, label: 'Exercices — ' + m.label }; }));
+  var subjects = {}; Object.keys(SUBJECTS).forEach(function(k) { subjects[k] = SUBJECTS[k].name; });
+  try {
+    var text = await nexoraAI({ mode: 'classify', title: c.name, comment: c.comment || '', fileId: _fileIdOf(c.link), fileUrl: c.link,
+      catalog: { classes: CLASSES.map(function(x) { return { id: x.id, name: x.name, subjects: x.subjects || ['info'] }; }), subjects: subjects, types: types } });
+    var j = JSON.parse(text), cls = CLASSES.find(function(x) { return x.id === j.classId; });
+    if (!cls) throw new Error('Classe non reconnue');
+    var sid = (cls.subjects || ['info']).indexOf(j.subjectId) !== -1 ? j.subjectId : (cls.subjects || ['info'])[0];
+    var type = types.some(function(t) { return t.id === j.type; }) ? j.type : c.type;
+    _cSug[id] = { classId: cls.id, subjectId: sid, type: type, conf: Math.max(0, Math.min(100, Math.round(+j.confiance || 0))), reason: String(j.raison || '').slice(0, 160), kw: Array.isArray(j.mots_cles) ? j.mots_cles.slice(0, 30) : [] };
+  } catch (e) { showToast('⚠️ ' + ((e && e.message) || e)); return; }
+  _showAdminContribs();
+}
+async function _applyContribSug(id) {
+  var sg = _cSug[id]; if (!sg) return;
+  var list = await loadContribs(), c = list.find(function(x) { return x.id === id; });
+  if (!c) return;
+  var cls = CLASSES.find(function(x) { return x.id === sg.classId; });
+  c.classId = sg.classId; c.className = cls ? cls.name : c.className; c.subject = sg.subjectId; c.type = sg.type;
+  await saveContribs(list);
+  showToast('✅ Classement appliqué');
+  _showAdminContribs();
+}
+
+// ══════════════════════════════════════
+//  RÉVISION ESPACÉE : fiches mémoire (boîtes de Leitner), séries et badges
+// ══════════════════════════════════════
+var _FC_KEY = 'nx_fc_v1', _FC_INT = [0, 1, 3, 7, 14, 30];
+var _fc = (function() { try { var v = JSON.parse(localStorage.getItem(_FC_KEY)); if (v && v.decks) return v; } catch (e) {} return { decks: {}, streak: { last: '', count: 0, best: 0 }, reviewed: 0 }; })();
+function _fcSave() { try { localStorage.setItem(_FC_KEY, JSON.stringify(_fc)); } catch (e) {} }
+function _fcDay(d) { d = d || new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function _fcPlus(n) { var d = new Date(); d.setDate(d.getDate() + n); return _fcDay(d); }
+function _fcDue(limit, onlyDeck) {
+  var today = _fcDay(), out = [];
+  Object.keys(_fc.decks).forEach(function(did) {
+    if (onlyDeck && did !== onlyDeck) return;
+    _fc.decks[did].cards.forEach(function(c, i) { if (!c.due || c.due <= today) out.push({ did: did, i: i }); });
+  });
+  return out.slice(0, limit || 15);
+}
+function _fcMastered() { var n = 0; Object.keys(_fc.decks).forEach(function(d) { _fc.decks[d].cards.forEach(function(c) { if (c.box >= 5) n++; }); }); return n; }
+function _fcBadges() {
+  var b = _fc.streak.best || 0;
+  return [
+    { id: 'first', label: '🌱 Première révision', ok: _fc.reviewed >= 1 },
+    { id: 's3', label: '🔥 3 jours de suite', ok: b >= 3 },
+    { id: 's7', label: '🔥 7 jours de suite', ok: b >= 7 },
+    { id: 's30', label: '🏆 30 jours de suite', ok: b >= 30 },
+    { id: 'r50', label: '🧠 50 fiches révisées', ok: _fc.reviewed >= 50 },
+    { id: 'm10', label: '🏅 10 fiches maîtrisées', ok: _fcMastered() >= 10 }
+  ];
+}
+function _fcTouchStreak() {
+  var today = _fcDay(), st = _fc.streak;
+  if (st.last === today) return;
+  st.count = (st.last === _fcPlus(-1)) ? st.count + 1 : 1;
+  st.last = today; st.best = Math.max(st.best || 0, st.count);
+}
+function _renderReviewCard() {
+  var box = document.getElementById('nx-review-card'); if (!box) return;
+  var decks = Object.keys(_fc.decks); if (!decks.length) { box.innerHTML = ''; return; }
+  var due = _fcDue(999).length, st = _fc.streak, alive = st.last === _fcDay() || st.last === _fcPlus(-1);
+  box.innerHTML = '<div style="margin:12px 16px;background:linear-gradient(135deg,#eef2ff,#faf5ff);border:1.5px solid #c7d2fe;border-radius:16px;padding:14px">' +
+    '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b style="font-size:.95rem;color:#312e81">🧠 Mes révisions</b><span style="font-size:.8rem;color:#4338ca;font-weight:700">' + (alive && st.count ? '🔥 ' + st.count + ' jour' + (st.count > 1 ? 's' : '') : 'Commence une série !') + '</span></div>' +
+    '<div style="font-size:.85rem;color:#475569;margin:6px 0 10px">' + (due ? '<b>' + due + '</b> fiche' + (due > 1 ? 's' : '') + ' à revoir aujourd’hui' : '✅ Rien à réviser aujourd’hui') + '</div>' +
+    '<div style="display:flex;gap:8px"><button type="button" onclick="_fcStartAll()" style="flex:1;min-height:44px;border:0;border-radius:12px;background:#4f46e5;color:#fff;font-weight:700;cursor:pointer;' + (due ? '' : 'opacity:.5') + '">Réviser</button>' +
+    '<button type="button" onclick="_fcShowBadges()" style="min-height:44px;padding:0 14px;border:1.5px solid #c7d2fe;border-radius:12px;background:#fff;color:#4338ca;font-weight:700;cursor:pointer">🏅 Badges</button></div></div>';
+}
+function _fcShowBadges() {
+  _aiModal('🏅 Mes badges', _fcBadges().map(function(b) { return '<div style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #f1f5f9;opacity:' + (b.ok ? 1 : .4) + '"><span style="font-size:1.4rem">' + (b.ok ? '✅' : '🔒') + '</span><b style="font-size:.9rem">' + b.label + '</b></div>'; }).join('') +
+    '<p style="font-size:.8rem;color:#64748b;margin-top:12px">Série actuelle : ' + _fc.streak.count + ' jour(s) · record : ' + _fc.streak.best + ' · ' + _fc.reviewed + ' fiches révisées · ' + _fcMastered() + ' maîtrisées.</p>');
+}
+function _fcStartAll() {
+  var items = _fcDue(15);
+  if (!items.length) { showToast('✅ Rien à réviser aujourd’hui'); return; }
+  _fcSession(items, 'Révision du jour');
+}
+async function openFlashcards(name, encLink) {
+  var link = ''; try { link = decodeURIComponent(encLink || ''); } catch (e) {}
+  var id = _fileIdOf(link) || _statHash(link);
+  var cls = ((typeof CLASSES !== 'undefined' && CLASSES.find) ? (CLASSES.find(function(c) { return c.id === currentClass; }) || {}) : {}).name || '';
+  var subj = (typeof SUBJECTS !== 'undefined' && SUBJECTS[currentSubject] ? SUBJECTS[currentSubject].name : '') || '';
+  if (!_fc.decks[id]) {
+    _aiModal('🧠 Fiches mémoire', '<p style="color:#64748b;font-size:.9rem">⏳ Création des fiches à partir du cours… (20 à 40 secondes la première fois)</p>');
+    var cards = null;
+    try { var d = await _nxGetDoc('cards_' + id); if (d.exists && d.data().payload) cards = JSON.parse(d.data().payload); } catch (e) {}
+    if (!cards || !cards.length) {
+      try {
+        var j = JSON.parse(await nexoraAI({ mode: 'cards', title: name, className: cls, subject: subj, n: 10, fileId: id, fileUrl: link }));
+        cards = (j.cards || []).filter(function(c) { return c && c.q && c.a; }).slice(0, 15);
+        if (cards.length && typeof db !== 'undefined' && db) { try { db.collection('infoclasse').doc('cards_' + id).set({ payload: JSON.stringify(cards) }); } catch (e) {} }
+      } catch (e) {
+        _aiModal('🧠 Fiches mémoire', '<p style="color:#b91c1c;font-size:.9rem">⚠️ ' + _escHtml((e && e.message) || e) + '</p>'); return;
+      }
+    }
+    if (!cards || !cards.length) { _aiModal('🧠 Fiches mémoire', '<p style="color:#b91c1c">Aucune fiche reçue. Réessaie.</p>'); return; }
+    _fc.decks[id] = { name: name, cards: cards.map(function(c) { return { q: String(c.q).slice(0, 220), a: String(c.a).slice(0, 300), box: 1, due: '' }; }) };
+    _fcSave(); _renderReviewCard();
+  }
+  var due = _fcDue(15, id);
+  if (!due.length) {
+    var next = _fc.decks[id].cards.map(function(c) { return c.due; }).sort()[0];
+    _aiModal('🧠 ' + _escHtml(name), '<p style="font-size:.92rem">🎉 Tu as tout révisé pour aujourd’hui sur ce cours.<br>Prochaine révision : <b>' + _escHtml(next || 'demain') + '</b>.</p><button type="button" id="fc-again" style="width:100%;min-height:48px;border:1.5px solid #c7d2fe;border-radius:14px;background:#fff;color:#4338ca;font-weight:700;cursor:pointer;margin-top:10px">Réviser quand même</button>');
+    document.getElementById('fc-again').onclick = function() { _fcSession(_fc.decks[id].cards.map(function(c, i) { return { did: id, i: i }; }).slice(0, 15), name); };
+    return;
+  }
+  _fcSession(due, name);
+}
+function _fcSession(items, title) {
+  var queue = items.slice(), total = items.length, seen = 0, ok = 0, retry = {}, badgesBefore = _fcBadges().filter(function(b) { return b.ok; }).map(function(b) { return b.id; });
+  _aiModal('🧠 ' + title, '<div id="fc-body"></div>');
+  var body = document.getElementById('fc-body');
+  var btn = 'min-height:52px;border-radius:14px;font-weight:700;cursor:pointer;font-size:.9rem;border:1.5px solid #c7d2fe;background:#fff;color:#334155';
+  var show = function() {
+    if (!queue.length) return finish();
+    var it = queue[0], card = _fc.decks[it.did].cards[it.i];
+    body.innerHTML = '<div style="display:flex;justify-content:space-between;font-size:.78rem;color:#64748b;margin-bottom:8px"><span>Fiche ' + Math.min(seen + 1, total) + ' / ' + total + '</span><span>' + _escHtml(_fc.decks[it.did].name).slice(0, 28) + '</span></div>' +
+      '<div style="min-height:150px;padding:18px;border:2px solid #c7d2fe;border-radius:16px;background:#fff;font-size:1.05rem;line-height:1.5;display:flex;align-items:center;justify-content:center;text-align:center" id="fc-card">' + _escHtml(card.q) + '</div>' +
+      '<button type="button" id="fc-flip" style="' + btn + ';width:100%;margin-top:12px;background:#4f46e5;color:#fff;border:0">Voir la réponse</button><div id="fc-rate"></div>';
+    document.getElementById('fc-flip').onclick = function() {
+      document.getElementById('fc-card').innerHTML = '<div><div style="font-size:.78rem;color:#64748b;margin-bottom:8px">' + _escHtml(card.q) + '</div><div style="color:#312e81;font-weight:700">' + _escHtml(card.a) + '</div></div>';
+      this.style.display = 'none';
+      document.getElementById('fc-rate').innerHTML = '<div style="font-size:.8rem;color:#64748b;margin:12px 0 6px;text-align:center">Tu le savais ?</div><div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">' +
+        '<button type="button" data-r="no" style="' + btn + '">😕<br>Pas encore</button><button type="button" data-r="mid" style="' + btn + '">🤔<br>Hésitant</button><button type="button" data-r="yes" style="' + btn + ';background:#ecfdf5;border-color:#6ee7b7;color:#047857">✅<br>Je sais</button></div>';
+      Array.prototype.forEach.call(document.querySelectorAll('#fc-rate [data-r]'), function(b) { b.onclick = function() { rate(b.getAttribute('data-r')); }; });
+    };
+  };
+  var rate = function(r) {
+    var it = queue.shift(), card = _fc.decks[it.did].cards[it.i], key = it.did + ':' + it.i;
+    if (r === 'yes') { card.box = Math.min(5, (card.box || 1) + 1); card.due = _fcPlus(_FC_INT[card.box]); ok++; seen++; }
+    else if (r === 'mid') { card.due = _fcPlus(Math.max(1, Math.floor(_FC_INT[card.box || 1] / 2))); seen++; }
+    else { card.box = 1; card.due = _fcDay(); retry[key] = (retry[key] || 0) + 1; if (retry[key] <= 2) queue.push(it); else { card.due = _fcPlus(1); seen++; } }
+    _fc.reviewed++; _fcTouchStreak(); _fcSave();
+    show();
+  };
+  var finish = function() {
+    _renderReviewCard();
+    var now = _fcBadges().filter(function(b) { return b.ok; }), fresh = now.filter(function(b) { return badgesBefore.indexOf(b.id) === -1; });
+    body.innerHTML = '<div style="text-align:center;padding:6px 0"><div style="font-size:2.4rem">🎉</div><b style="font-size:1.05rem">Séance terminée !</b>' +
+      '<p style="font-size:.9rem;color:#475569;margin:8px 0">' + total + ' fiche' + (total > 1 ? 's' : '') + ' · ' + ok + ' bien retenue' + (ok > 1 ? 's' : '') + '<br>🔥 Série : <b>' + _fc.streak.count + '</b> jour' + (_fc.streak.count > 1 ? 's' : '') + '</p>' +
+      (fresh.length ? '<div style="background:#fffbeb;border:1.5px solid #fcd34d;border-radius:12px;padding:10px;margin:10px 0"><b>Nouveau badge !</b><br>' + fresh.map(function(b) { return b.label; }).join('<br>') + '</div>' : '') +
+      '<p style="font-size:.8rem;color:#64748b">Reviens demain : les fiches que tu maîtrises reviendront de moins en moins souvent.</p></div>';
+  };
+  show();
+}
+
 // Résumé ou correction directe du document choisi (aucune saisie pour l'élève)
 function _aiAuto(mode, fileName, encLink) {
   var isCorr = mode === 'correction';
@@ -4898,11 +5271,12 @@ function _aiAuto(mode, fileName, encLink) {
   var fileId = (typeof _driveIdFromLink === 'function' && link) ? (_driveIdFromLink(link) || '') : '';
   var docTitle = (isCorr ? 'Correction — ' : 'Résumé — ') + _safeFileName(fileName);
   var subtitle = [cls, subj, isCorr ? 'Correction indicative, non officielle' : ''].filter(Boolean).join(' · ');
-  var lastText = '';
+  var lastText = '', lang = 'fr';
   var btn = 'min-height:46px;border-radius:12px;font-weight:700;cursor:pointer;font-size:.92rem';
   _aiModal(isCorr ? '🤖 Correction de l’épreuve' : '📝 Résumé du cours',
     '<p style="color:#64748b;font-size:.9rem;margin:0 0 12px"><b>' + _escHtml(fileName || '') + '</b><br>' + _escHtml(cls + ' · ' + subj) +
     (isCorr ? '<br><span style="font-size:.8rem">Correction indicative, non officielle.</span>' : '') + '</p>' +
+    '<div id="ai-lang" style="display:flex;gap:8px;margin:0 0 10px"></div>' +
     '<div id="ai-tts"></div>' +
     '<div id="ai-out" style="font-size:.95rem;line-height:1.55;color:#0f172a"></div>' +
     '<div id="ai-actions" style="display:none;grid-template-columns:1fr 1fr;gap:8px;margin-top:16px">' +
@@ -4927,6 +5301,7 @@ function _aiAuto(mode, fileName, encLink) {
         content: '',
         studentAnswers: '',
         autoCorrect: isCorr,
+        lang: lang,
         fileUrl: link,
         fileId: fileId
       });
@@ -4935,11 +5310,22 @@ function _aiAuto(mode, fileName, encLink) {
       acts.style.display = lastText ? 'grid' : 'none';
       if (!lastText) acts.style.display = 'none';
       var ttsBox = document.getElementById('ai-tts');
-      if (ttsBox) { _ttsStop(); ttsBox.innerHTML = ''; if (lastText) ttsBox.appendChild(_ttsPlayer(function() { return lastText; })); }
+      if (ttsBox) { _ttsStop(); ttsBox.innerHTML = ''; if (lastText) ttsBox.appendChild(_ttsPlayer(function() { return lastText; }, function() { return lang; })); }
     } catch (e) {
       out.innerHTML = '<p style="color:#b91c1c">Erreur : ' + _escHtml(e.message || e) + '</p>';
     }
   };
+  var langBox = document.getElementById('ai-lang');
+  var drawLang = function() {
+    langBox.innerHTML = [['fr', '🇫🇷 Français'], ['en', '🇬🇧 English']].map(function(l) {
+      var on = lang === l[0];
+      return '<button type="button" data-l="' + l[0] + '" style="flex:1;min-height:40px;border-radius:20px;border:1.5px solid #c7d2fe;background:' + (on ? '#4f46e5' : '#fff') + ';color:' + (on ? '#fff' : '#4338ca') + ';font-weight:700;font-size:.85rem;cursor:pointer">' + l[1] + '</button>';
+    }).join('');
+    Array.prototype.forEach.call(langBox.querySelectorAll('[data-l]'), function(b) {
+      b.onclick = function() { var nl = b.getAttribute('data-l'); if (nl === lang) return; lang = nl; drawLang(); run(); };
+    });
+  };
+  drawLang();
   document.getElementById('ai-retry').onclick = run;
   document.getElementById('ai-copy').onclick = function() {
     try { navigator.clipboard.writeText(lastText).then(function(){ showToast('📋 Copié'); }); }
@@ -4947,14 +5333,14 @@ function _aiAuto(mode, fileName, encLink) {
   };
   document.getElementById('ai-word').onclick = function() {
     if (!lastText) return;
-    _saveBlob(_aiMakeWord(docTitle, subtitle, lastText), docTitle + '.doc');
+    _saveBlob(_aiMakeWord(docTitle, subtitle, lastText), docTitle + (lang === 'en' ? ' (EN)' : '') + '.doc');
     showToast('⬇ Word téléchargé');
   };
   document.getElementById('ai-pdf').onclick = async function() {
     if (!lastText) return;
     var b = this, old = b.textContent; b.disabled = true; b.textContent = '⏳ Création du PDF…';
     try {
-      _saveBlob(await _aiMakePdf(docTitle, subtitle, lastText), docTitle + '.pdf');
+      _saveBlob(await _aiMakePdf(docTitle, subtitle, lastText), docTitle + (lang === 'en' ? ' (EN)' : '') + '.pdf');
       showToast('⬇ PDF téléchargé');
     } catch (e) {
       showToast('⚠️ PDF impossible : ' + (e.message || e) + ' — télécharge en Word.');
@@ -5189,9 +5575,12 @@ function openExamCorrectionAI(fileName, encLink)  { _aiAuto('correction', fileNa
 function _fileItemHTML(f, idx) {
   const encAI = encodeURIComponent(f.name);
   const encLk = encodeURIComponent(f.link);
+  const fid = _fileIdOf(f.link) || '';
+  const shareBtn = `<button type="button" class="dl-btn" onclick="openDocShare(decodeURIComponent('${encAI}'),'${encLk}')" title="Partager"><span class="ic">🔗</span>Partager</button>`;
   const aiBtn = _fileListMode === 'cours'
     ? `<button type="button" class="dl-btn dl-btn-ai" onclick="openCourseSummaryAI(decodeURIComponent('${encAI}'),'${encLk}')" title="Résumé IA"><span class="ic">📝</span>Résumé IA</button>
-      <button type="button" class="dl-btn dl-btn-ai" onclick="openCourseTutor(decodeURIComponent('${encAI}'),'${encLk}')" title="Tuteur IA"><span class="ic">💬</span>Tuteur IA</button>`
+      <button type="button" class="dl-btn dl-btn-ai" onclick="openCourseTutor(decodeURIComponent('${encAI}'),'${encLk}')" title="Tuteur IA"><span class="ic">💬</span>Tuteur IA</button>
+      <button type="button" class="dl-btn dl-btn-ai" onclick="openFlashcards(decodeURIComponent('${encAI}'),'${encLk}')" title="Fiches mémoire"><span class="ic">🧠</span>Fiches</button>`
     : _fileListMode === 'eval'
     ? `<button type="button" class="dl-btn dl-btn-ai" onclick="openExamCorrectionAI(decodeURIComponent('${encAI}'),'${encLk}')" title="Correction IA"><span class="ic">🤖</span>Correction IA</button>
       <button type="button" class="dl-btn dl-btn-ai" onclick="openCopyCorrector(decodeURIComponent('${encAI}'),'${encLk}')" title="Corriger ma copie"><span class="ic">📷</span>Ma copie</button>`
@@ -5201,17 +5590,18 @@ function _fileItemHTML(f, idx) {
   const tag  = f.tag ? `<span class="tag tag-${f.tag}">${f.tag==='new'?'NOUVEAU':'MAJ'}</span>` : '';
   const num  = (typeof idx === 'number') ? `<span style="font-family:Space Mono,monospace;font-size:.65rem;color:var(--class-accent,var(--muted));font-weight:700;min-width:18px">${idx+1}.</span>` : '';
   return `
-  <div class="file-item">
+  <div class="file-item" data-fid="${fid}">
     ${num}
     <div class="file-icon pdf">📄</div>
     <div class="file-info" onclick="openFile('${enc}','${encN}')">
-      <h4>${f.name} ${tag}</h4>
+      <h4>${_escHtml(f.name)} ${tag}</h4>
       <p>${f.size}</p>
     </div>
     <div class="file-actions">
       <button type="button" class="dl-btn" onclick="openFile('${enc}','${encN}')" title="Ouvrir"><span class="ic">↗</span>Ouvrir</button>
       <button type="button" class="dl-btn dl-btn-green" onclick="downloadFile('${enc}')" title="Télécharger"><span class="ic">⬇</span>Télécharger</button>
       ${aiBtn}
+      ${shareBtn}
     </div>
   </div>`;
 }
@@ -5263,54 +5653,6 @@ function downloadFile(encodedLink) {
 // ══════════════════════════════════════
 //  SEARCH
 // ══════════════════════════════════════
-function handleSearch(query) {
-  if (!query.trim()) { document.getElementById('search-results').innerHTML = ''; return; }
-  const q = query.toLowerCase();
-  const results = [];
-  CLASSES.forEach(cls => {
-    const subjIds = cls.subjects || ['info'];
-    subjIds.forEach(sid => {
-      const data = getClassContent(cls.id, sid);
-      const subjName = (SUBJECTS[sid] && SUBJECTS[sid].name) || sid;
-      const push = (type, f) => {
-        if (f.name.toLowerCase().includes(q)) results.push({ cls, type: subjName + ' · ' + type, file: f });
-      };
-      (data.cours||[]).forEach(f => push('Cours', f));
-      (data.corriges||[]).forEach(f => push('Corrigés', f));
-      const exo = data.exercices || {};
-      if (!Array.isArray(exo)) {
-        Object.keys(exo).forEach(k => {
-          const sm = getSeqMenus(cls.id, sid).find(s => s.id === k);
-          (exo[k]||[]).forEach(f => push('Exercices · ' + ((sm && sm.label) || k), f));
-        });
-      } else {
-        exo.forEach(f => push('Exercices', f));
-      }
-    });
-  });
-
-  const el = document.getElementById('search-results');
-  if (results.length === 0) {
-    el.innerHTML = `<div class="empty-state"><div class="empty-icon">🔍</div><p>Aucun résultat pour "${query}"</p></div>`;
-    return;
-  }
-  el.innerHTML = results.map(r => {
-    const enc  = encodeURIComponent(r.file.link);
-    const encN = encodeURIComponent(r.file.name);
-    return `
-    <div class="file-item">
-      <div class="file-icon pdf">📄</div>
-      <div class="file-info" onclick="openFile('${enc}','${encN}')">
-        <h4>${r.file.name}</h4>
-        <p>${r.cls.name} · ${r.type} · ${r.file.size}</p>
-      </div>
-      <div class="file-actions">
-        <button type="button" class="dl-btn" onclick="openFile('${enc}','${encN}')" title="Ouvrir"><span class="ic">↗</span>Ouvrir</button>
-        <button type="button" class="dl-btn dl-btn-green" onclick="downloadFile('${enc}')" title="Télécharger"><span class="ic">⬇</span>Télécharger</button>
-      </div>
-    </div>`;
-  }).join('');
-}
 
 // ══════════════════════════════════════
 //  QCM ENGINE
@@ -5577,6 +5919,7 @@ async function adminReshareAllFiles() {
     <div class="divider"></div>
     <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px">
       <button onclick="_showAdminDashboard()" style="width:100%;padding:12px;border-radius:12px;border:0;background:#4f46e5;color:#fff;font-weight:700;font-size:.9rem;cursor:pointer;font-family:'Outfit',sans-serif">📊 Tableau de bord</button>
+      <button onclick="_showAdminIndexer()" style="width:100%;padding:12px;border-radius:12px;border:0;background:#7c3aed;color:#fff;font-weight:700;font-size:.9rem;cursor:pointer;font-family:'Outfit',sans-serif">🔎 Recherche dans le contenu</button>
       <button onclick="_showExamGenerator()" style="width:100%;padding:12px;border-radius:12px;border:0;background:#0ea5e9;color:#fff;font-weight:700;font-size:.9rem;cursor:pointer;font-family:'Outfit',sans-serif">📝 Générateur de sujets</button>
       <button onclick="_showAdminSubjects()" style="width:100%;padding:12px;border-radius:12px;border:1.5px solid rgba(99,102,241,.35);background:rgba(99,102,241,.08);color:#4338ca;font-weight:700;font-size:.85rem;cursor:pointer;font-family:Syne,sans-serif">📚 Gérer les matières</button>
       <button onclick="_showAdminContentTypes()" style="width:100%;padding:12px;border-radius:12px;border:1.5px solid rgba(249,115,22,.4);background:rgba(249,115,22,.08);color:#c2410c;font-weight:700;font-size:.85rem;cursor:pointer;font-family:Syne,sans-serif">📁 Gérer les types de contenu</button>
@@ -6569,6 +6912,7 @@ async function _showAdminContribs() {
       <div class="pc-meta">${c.className} · ${scopedLabel} · ${c.date}</div>
       <div class="pc-name">${c.name}</div>
       <div class="pc-sub">Par ${c.author}${c.school !== '—' ? ' — '+c.school : ''}${c.comment ? '<br>💬 '+c.comment : ''}</div>
+      ${showActions ? _contribExtra(c) : ''}
       <div style="display:flex;gap:8px;margin-bottom:${showActions?'10':'0'}px">
         <button class="dl-btn" onclick="openFile('${encodeURIComponent(c.link)}')" title="Voir">↗</button>
         <button class="dl-btn dl-btn-green" onclick="downloadFile('${encodeURIComponent(c.link)}')" title="Télécharger">⬇</button>
