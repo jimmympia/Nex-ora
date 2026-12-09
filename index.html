@@ -2241,7 +2241,7 @@ button:focus-visible,.dl-btn:focus-visible,.back-btn:focus-visible,.home-btn:foc
 </nav>
 
 <footer class="app-footer">
-  Préparé par <strong>ABANA JIMMY</strong> · v13 déc. 8
+  Préparé par <strong>ABANA JIMMY</strong> · v14 déc. 8
 </footer>
 
 <div class="toast" id="toast"></div>
@@ -4566,6 +4566,14 @@ function _compressImage(file, maxSide, quality) {
     img.src = url;
   });
 }
+function _readBase64(file) {
+  return new Promise(function(res, rej) {
+    var r = new FileReader();
+    r.onload = function() { res(String(r.result).split(',')[1] || ''); };
+    r.onerror = function() { rej(new Error('Lecture impossible')); };
+    r.readAsDataURL(file);
+  });
+}
 function openCopyCorrector(fileName, encLink) {
   var MAXP = 6;
   var cls = ((typeof CLASSES !== 'undefined' && CLASSES.find) ? (CLASSES.find(function(c){ return c.id === currentClass; }) || {}) : {}).name || '';
@@ -4581,7 +4589,7 @@ function openCopyCorrector(fileName, encLink) {
     '<p style="color:#64748b;font-size:.88rem;margin:0 0 10px"><b>' + _escHtml(fileName || '') + '</b><br>' + _escHtml([cls, subj].filter(Boolean).join(' · ')) + '</p>' +
     '<div id="cp-capture">' +
       '<div style="background:#eef2ff;border-radius:12px;padding:10px 12px;font-size:.84rem;line-height:1.5;color:#3730a3">' +
-        '1. Photographie <b>chaque page</b> de ta copie, bien à plat, avec une bonne lumière.<br>2. Jusqu’à <b>' + MAXP + ' photos</b>, dans l’ordre des pages.<br>3. Touche « Corriger ma copie » et attends environ une minute.' +
+        '1. Photographie <b>chaque page</b> de ta copie, bien à plat, avec une bonne lumière (ou choisis un <b>PDF</b> scanné).<br>2. Jusqu’à <b>' + MAXP + ' fichiers</b>, dans l’ordre des pages.<br>3. Touche « Corriger ma copie » et attends environ une minute.' +
       '</div>' +
       '<div id="cp-thumbs" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0 0"></div>' +
       '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px">' +
@@ -4589,7 +4597,7 @@ function openCopyCorrector(fileName, encLink) {
         '<button type="button" id="cp-gal" style="' + btn + ';border:1.5px solid #c7d2fe;background:#fff;color:#4338ca">🖼 Galerie</button>' +
       '</div>' +
       '<input type="file" id="cp-in-cam" accept="image/*" capture="environment" style="display:none">' +
-      '<input type="file" id="cp-in-gal" accept="image/*" multiple style="display:none">' +
+      '<input type="file" id="cp-in-gal" accept="image/*,application/pdf,.pdf,.heic,.heif" multiple style="display:none">' +
       '<button type="button" id="cp-go" disabled style="' + btn + ';width:100%;margin-top:10px;border:0;background:#4f46e5;color:#fff;opacity:.5">✨ Corriger ma copie</button>' +
       '<div style="font-size:.72rem;color:#94a3b8;margin-top:8px;line-height:1.4">Tes photos sont envoyées à l’IA uniquement pour cette correction ; NEXORA ne les conserve pas. ' + (corrigeId ? 'Le corrigé officiel est utilisé comme référence.' : 'Aucun corrigé officiel trouvé : l’IA établit elle-même les réponses attendues.') + '</div>' +
     '</div>' +
@@ -4604,8 +4612,11 @@ function openCopyCorrector(fileName, encLink) {
   var thumbs = $('cp-thumbs'), go = $('cp-go'), out = $('cp-out'), acts = $('cp-actions'), cap = $('cp-capture');
   var renderThumbs = function() {
     thumbs.innerHTML = photos.map(function(ph, i) {
+      var inner = ph.preview
+        ? '<img src="' + ph.preview + '" alt="Page ' + (i + 1) + '" style="width:100%;height:100%;object-fit:cover">'
+        : '<div style="height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:8px;text-align:center;font-size:.7rem;color:#475569;word-break:break-all"><span style="font-size:1.8rem">' + (ph.mime === 'application/pdf' ? '📄' : '🖼') + '</span>' + _escHtml((ph.name || '').slice(0, 28)) + '</div>';
       return '<div style="position:relative;border-radius:10px;overflow:hidden;border:1px solid #e2e8f0;aspect-ratio:3/4;background:#f8fafc">' +
-        '<img src="' + ph.preview + '" alt="Page ' + (i + 1) + '" style="width:100%;height:100%;object-fit:cover">' +
+        inner +
         '<span style="position:absolute;left:6px;bottom:6px;background:rgba(15,23,42,.7);color:#fff;font-size:.72rem;font-weight:700;padding:2px 7px;border-radius:8px">Page ' + (i + 1) + '</span>' +
         '<button type="button" data-rm="' + i + '" aria-label="Retirer" style="position:absolute;right:4px;top:4px;width:30px;height:30px;min-height:30px;border:0;border-radius:15px;background:rgba(15,23,42,.75);color:#fff;font-size:.9rem;cursor:pointer;padding:0">✕</button></div>';
     }).join('');
@@ -4613,13 +4624,33 @@ function openCopyCorrector(fileName, encLink) {
       b.onclick = function() { photos.splice(+b.getAttribute('data-rm'), 1); renderThumbs(); };
     });
     go.disabled = photos.length === 0; go.style.opacity = photos.length ? '1' : '.5';
-    go.textContent = photos.length ? '✨ Corriger ma copie (' + photos.length + ' photo' + (photos.length > 1 ? 's' : '') + ')' : '✨ Corriger ma copie';
+    go.textContent = photos.length ? '✨ Corriger ma copie (' + photos.length + ' fichier' + (photos.length > 1 ? 's' : '') + ')' : '✨ Corriger ma copie';
   };
   var addFiles = async function(fileList) {
     var files = Array.prototype.slice.call(fileList || []);
+    var MAXB = 8 * 1024 * 1024;
     for (var i = 0; i < files.length; i++) {
-      if (photos.length >= MAXP) { showToast('⚠️ ' + MAXP + ' photos maximum'); break; }
-      try { photos.push(await _compressImage(files[i])); } catch (e) { showToast('⚠️ Photo illisible ignorée'); }
+      var f = files[i];
+      if (photos.length >= MAXP) { showToast('⚠️ ' + MAXP + ' fichiers maximum'); break; }
+      var name = f.name || 'fichier', type = String(f.type || '').toLowerCase();
+      var isPdf = type === 'application/pdf' || /\.pdf$/i.test(name);
+      var isImg = /^image\//.test(type) || /\.(jpe?g|png|webp|heic|heif|gif|bmp)$/i.test(name);
+      try {
+        if (isPdf) {
+          if (f.size > MAXB) { showToast('⚠️ PDF trop lourd (8 Mo maximum) : ' + name); continue; }
+          photos.push({ mime: 'application/pdf', data: await _readBase64(f), preview: null, name: name });
+        } else if (isImg) {
+          try { photos.push(await _compressImage(f)); }
+          catch (e) {
+            // format que le navigateur ne sait pas afficher (ex. HEIC) : on envoie le fichier tel quel
+            var mt = /heic|heif/i.test(type + name) ? 'image/heic' : (/png/i.test(type + name) ? 'image/png' : (/webp/i.test(type + name) ? 'image/webp' : 'image/jpeg'));
+            if (f.size > MAXB) throw new Error('trop lourd');
+            photos.push({ mime: mt, data: await _readBase64(f), preview: null, name: name });
+          }
+        } else {
+          showToast('⚠️ Type non pris en charge : ' + name + ' (photos ou PDF uniquement)');
+        }
+      } catch (e) { showToast('⚠️ Fichier ignoré : ' + name); }
     }
     renderThumbs();
   };
