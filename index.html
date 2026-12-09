@@ -2241,7 +2241,7 @@ button:focus-visible,.dl-btn:focus-visible,.back-btn:focus-visible,.home-btn:foc
 </nav>
 
 <footer class="app-footer">
-  Préparé par <strong>ABANA JIMMY</strong> · v15 déc. 9
+  Préparé par <strong>ABANA JIMMY</strong> · v16 déc. 9
 </footer>
 
 <div class="toast" id="toast"></div>
@@ -4036,6 +4036,7 @@ function filterCycle(cycle, el) {
 //  OPEN CLASS
 // ══════════════════════════════════════
 function openClass(classId) {
+  _statEvt('class', classId);
   _pushNav('home');
   currentClass = classId;
   currentSubject = null;
@@ -4282,6 +4283,7 @@ async function nexoraAI(payload) {
   var data = {};
   try { data = await res.json(); } catch (e) {}
   if (!res.ok) throw new Error(data.error || ('Erreur IA (' + res.status + ')'));
+  try { if (['summary', 'tutor', 'correction', 'copy'].indexOf(payload.mode) !== -1) _statEvt('ai', payload.mode, payload.fileId || ''); } catch (e) {}
   return data.text || '';
 }
 
@@ -4335,7 +4337,7 @@ async function _loadPdfLib() {
   });
   return window.PDFLib;
 }
-async function _aiMakePdf(title, subtitle, text) {
+async function _aiMakePdf(title, subtitle, text, opts) {
   var L = await _loadPdfLib();
   var doc = await L.PDFDocument.create();
   var reg = await doc.embedFont(L.StandardFonts.Helvetica), bold = await doc.embedFont(L.StandardFonts.HelveticaBold);
@@ -4369,8 +4371,23 @@ async function _aiMakePdf(title, subtitle, text) {
     });
     y -= gap;
   };
-  draw(title, { font: bold, size: 17, color: L.rgb(0.19, 0.18, 0.51), gap: 2 });
-  if (subtitle) draw(subtitle, { size: 10, color: L.rgb(0.4, 0.45, 0.55), gap: 10 });
+  if (opts && opts.headerLines) {
+    opts.headerLines.forEach(function(h) {
+      if (!h) return;
+      var f = h.bold ? bold : reg, size = h.size || 11;
+      wrap(_pdfSafe(h.text), f, size, MW).forEach(function(ln) {
+        var w = f.widthOfTextAtSize(ln, size);
+        page.drawText(ln, { x: h.center ? (PW - w) / 2 : M, y: y - size, size: size, font: f, color: ink });
+        y -= size * 1.4;
+      });
+      y -= (h.space || 2);
+    });
+    page.drawLine({ start: { x: M, y: y }, end: { x: PW - M, y: y }, thickness: 1, color: L.rgb(0.55, 0.57, 0.68) });
+    y -= 16;
+  } else {
+    draw(title, { font: bold, size: 17, color: L.rgb(0.19, 0.18, 0.51), gap: 2 });
+    if (subtitle) draw(subtitle, { size: 10, color: L.rgb(0.4, 0.45, 0.55), gap: 10 });
+  }
   String(text || '').replace(/\r/g, '').split('\n').forEach(function(raw) {
     var l = raw.trim(), m;
     if (!l) { y -= 4; return; }
@@ -4381,7 +4398,7 @@ async function _aiMakePdf(title, subtitle, text) {
   });
   var pages = doc.getPages();
   pages.forEach(function(pg, n) {
-    pg.drawText('NEXORA · généré par IA · contenu indicatif, à vérifier par l\u2019enseignant', { x: M, y: 24, size: 8, font: reg, color: L.rgb(0.55, 0.58, 0.65) });
+    pg.drawText((opts && opts.footer) || 'NEXORA · généré par IA · contenu indicatif, à vérifier par l\u2019enseignant', { x: M, y: 24, size: 8, font: reg, color: L.rgb(0.55, 0.58, 0.65) });
     pg.drawText('Page ' + (n + 1) + '/' + pages.length, { x: PW - M - 48, y: 24, size: 8, font: reg, color: L.rgb(0.55, 0.58, 0.65) });
   });
   var bytes = await doc.save();
@@ -4393,9 +4410,12 @@ function _saveBlob(blob, filename) {
   setTimeout(function() { a.remove(); URL.revokeObjectURL(url); }, 4000);
 }
 function _safeFileName(t) { return String(t || 'document').replace(/\.[A-Za-z0-9]{2,5}$/, '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80); }
-function _aiMakeWord(title, subtitle, text) {
+function _aiMakeWord(title, subtitle, text, opts) {
+  var head = (opts && opts.headerLines)
+    ? opts.headerLines.filter(Boolean).map(function(h) { return '<p style="margin:2px 0;text-align:' + (h.center ? 'center' : 'left') + ';font-size:' + (h.size || 11) + 'pt;font-weight:' + (h.bold ? 'bold' : 'normal') + '">' + _escHtml(h.text) + '</p>'; }).join('') + '<hr>'
+    : '<h2>' + _escHtml(title) + '</h2><p style="color:#64748b">' + _escHtml(subtitle) + '</p>';
   var html = '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>' + _escHtml(title) + '</title></head>' +
-    '<body style="font-family:Calibri,Arial,sans-serif;font-size:12pt"><h2>' + _escHtml(title) + '</h2><p style="color:#64748b">' + _escHtml(subtitle) + '</p>' + _mdToHtml(text) + '</body></html>';
+    '<body style="font-family:Calibri,Arial,sans-serif;font-size:12pt">' + head + _mdToHtml(text) + '</body></html>';
   return new Blob(['\ufeff', html], { type: 'application/msword' });
 }
 
@@ -4537,6 +4557,337 @@ function _ttsBubbleButton(bubble, text) {
 }
 // Coupe le son dès que la fenêtre est fermée
 setInterval(function() { if (_tts.playing && !document.getElementById('nexora-ai-modal')) _ttsStop(); }, 700);
+
+
+// ══════════════════════════════════════
+//  STATISTIQUES D'USAGE (anonymes, regroupées par mois dans Firestore)
+// ══════════════════════════════════════
+var _stat = { q: {}, timer: null, dev: null, lastError: '' };
+function _statDev() {
+  if (_stat.dev) return _stat.dev;
+  try { var d = localStorage.getItem('nx_dev'); if (!d) { d = Math.random().toString(36).slice(2, 10); localStorage.setItem('nx_dev', d); } _stat.dev = d; }
+  catch (e) { _stat.dev = Math.random().toString(36).slice(2, 10); }
+  return _stat.dev;
+}
+function _statMonthId(d) { d = d || new Date(); return 'stats_' + d.getFullYear() + '_' + String(d.getMonth() + 1).padStart(2, '0'); }
+function _statHash(t) { var h = 5381, x = String(t || ''); for (var i = 0; i < x.length; i++) h = ((h << 5) + h + x.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
+function _statAdd(map, key, n) { if (!key) return; var q = _stat.q; q[map] = q[map] || {}; q[map][key] = (q[map][key] || 0) + (n || 1); }
+function _statMark(map, key) { var q = _stat.q; q.__m = q.__m || {}; q.__m[map] = q.__m[map] || {}; q.__m[map][key] = 1; }
+function _statEvt(type, a, b) {
+  try {
+    if (window._nxIsAdmin || typeof db === 'undefined' || !db) return;
+    var dev = _statDev(), day = String(new Date().getDate()).padStart(2, '0');
+    _statAdd('d', day, 1); _statMark('vis', dev);
+    if (type === 'class') { _statAdd('c', a, 1); _statMark('visC', a + '~' + dev); }
+    else if (type === 'open') _statAdd('o', a, 1);
+    else if (type === 'dl') _statAdd('dl', a, 1);
+    else if (type === 'ai') { _statAdd('ai', a, 1); if (b) _statAdd(a === 'tutor' ? 't' : (a === 'summary' ? 's' : 'x'), b, 1); }
+    if (!_stat.timer) _stat.timer = setTimeout(_statFlush, 20000);
+  } catch (e) {}
+}
+function _statQcm(classId, subjectId, results, pct) {
+  if (window._nxIsAdmin || typeof db === 'undefined' || !db) return;
+  results.forEach(function(r) { if (!r.answered) return; _statAdd('qq', r.h, 1); if (!r.ok) _statAdd('qw', r.h, 1); });
+  var k = classId + '~' + subjectId; _statAdd('qs', k, 1); _statAdd('qp', k, pct);
+  _statEvt('qcm');
+}
+async function _statFlush() {
+  _stat.timer = null;
+  var q = _stat.q; _stat.q = {};
+  if (typeof db === 'undefined' || !db || !Object.keys(q).length) return;
+  var out = {};
+  Object.keys(q).forEach(function(map) {
+    if (map === '__m') return;
+    out[map] = {};
+    Object.keys(q[map]).forEach(function(k) { out[map][k] = firebase.firestore.FieldValue.increment(q[map][k]); });
+  });
+  if (q.__m) Object.keys(q.__m).forEach(function(map) { out[map] = out[map] || {}; Object.keys(q.__m[map]).forEach(function(k) { out[map][k] = 1; }); });
+  try { await db.collection('infoclasse').doc(_statMonthId()).set(out, { merge: true }); }
+  catch (e) { _stat.lastError = String((e && e.message) || e); console.warn('Statistiques non enregistrées', e); }
+}
+document.addEventListener('visibilitychange', function() { if (document.visibilityState === 'hidden') _statFlush(); });
+window.addEventListener('pagehide', _statFlush);
+
+// ══════════════════════════════════════
+//  TABLEAU DE BORD ENSEIGNANT
+// ══════════════════════════════════════
+var _dashPeriod = 'month';
+var _MONTHS_FR = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+function _dashPeriods(period) {
+  var now = new Date();
+  var mk = function(off) { return new Date(now.getFullYear(), now.getMonth() - off, 1); };
+  var cur = period === 'last' ? [1] : (period === 'q3' ? [0, 1, 2] : [0]);
+  var prev = period === 'last' ? [2] : (period === 'q3' ? [3, 4, 5] : [1]);
+  return { cur: cur.map(mk), prev: prev.map(mk) };
+}
+async function _dashFetch(dates) {
+  return Promise.all(dates.map(async function(d) {
+    try { var doc = await db.collection('infoclasse').doc(_statMonthId(d)).get(); return doc.exists ? (doc.data() || {}) : {}; }
+    catch (e) { return { __err: String((e && e.message) || e) }; }
+  }));
+}
+function _dashMerge(docs) {
+  var out = {};
+  docs.forEach(function(d) {
+    Object.keys(d).forEach(function(map) {
+      if (map === '__err' || !d[map] || typeof d[map] !== 'object') return;
+      out[map] = out[map] || {};
+      Object.keys(d[map]).forEach(function(k) { var v = d[map][k]; out[map][k] = (typeof v === 'number') ? (out[map][k] || 0) + v : 1; });
+    });
+  });
+  return out;
+}
+function _dashSum(m) { var t = 0; if (m) Object.keys(m).forEach(function(k) { t += (+m[k] || 0); }); return t; }
+function _dashIndex() {
+  var files = {}, qs = {};
+  CLASSES.forEach(function(cls) {
+    (cls.subjects || ['info']).forEach(function(sid) {
+      var b = getClassContent(cls.id, sid) || {};
+      _allFilesOf(cls.id, sid).forEach(function(f) { var id = _fileIdOf(f.link) || _statHash(f.link); if (!files[id]) files[id] = { name: f.name, classId: cls.id, className: cls.name, subjectId: sid }; });
+      (Array.isArray(b.qcm) ? b.qcm : []).forEach(function(qc) { (qc.questions || []).forEach(function(q) { qs[_statHash(q.q)] = { q: q.q, className: cls.name, subjectId: sid }; }); });
+    });
+  });
+  return { files: files, qs: qs };
+}
+function _dashClassScore(m, idx, classId) {
+  var opens = 0;
+  Object.keys(idx.files).forEach(function(id) { if (idx.files[id].classId === classId) opens += (m.o && m.o[id] || 0) + (m.dl && m.dl[id] || 0); });
+  var visits = (m.c && m.c[classId]) || 0, qcm = 0, dev = 0;
+  Object.keys(m.qs || {}).forEach(function(k) { if (k.indexOf(classId + '~') === 0) qcm += m.qs[k]; });
+  Object.keys(m.visC || {}).forEach(function(k) { if (k.indexOf(classId + '~') === 0) dev++; });
+  return { opens: opens, visits: visits, qcm: qcm, dev: dev, score: opens + visits + 2 * qcm };
+}
+function _dashSubj(sid) { return (SUBJECTS[sid] && SUBJECTS[sid].name) || sid; }
+async function _showAdminDashboard(period) {
+  if (period) _dashPeriod = period;
+  var panel = document.getElementById('admin-panel-view');
+  var chip = function(k, label) { var on = _dashPeriod === k; return '<button type="button" onclick="_showAdminDashboard(\'' + k + '\')" style="min-height:40px;padding:0 14px;border-radius:20px;border:1.5px solid #c7d2fe;background:' + (on ? '#4f46e5' : '#fff') + ';color:' + (on ? '#fff' : '#4338ca') + ';font-weight:700;font-size:.85rem;cursor:pointer;white-space:nowrap">' + label + '</button>'; };
+  panel.innerHTML = '<button type="button" onclick="_showAdminPanel()" style="min-height:44px;border:0;background:none;color:#4338ca;font-weight:700;cursor:pointer;padding:0 4px">← Retour</button>' +
+    '<h2 style="font-family:Syne,sans-serif;font-size:1.2rem;font-weight:800;margin:4px 0 12px">📊 Tableau de bord</h2>' +
+    '<div style="display:flex;gap:8px;overflow-x:auto;padding-bottom:6px">' + chip('month', 'Ce mois') + chip('last', 'Mois dernier') + chip('q3', '3 derniers mois') + '</div>' +
+    '<p style="color:#64748b;font-size:.85rem;margin-top:14px">⏳ Chargement des statistiques…</p>';
+  if (typeof db === 'undefined' || !db) { panel.innerHTML += '<p style="color:#b91c1c">Base de données indisponible (hors ligne ?).</p>'; return; }
+  var P = _dashPeriods(_dashPeriod);
+  var docsCur = await _dashFetch(P.cur), docsPrev = await _dashFetch(P.prev);
+  var err = (docsCur.concat(docsPrev).find(function(d) { return d.__err; }) || {}).__err;
+  var cur = _dashMerge(docsCur), prev = _dashMerge(docsPrev), idx = _dashIndex();
+  var empty = !Object.keys(cur).length;
+  var esc = _escHtml;
+  var card = function(t, inner, extra) { return '<div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px;margin-top:14px;' + (extra || '') + '"><div style="font-weight:800;font-size:.95rem;margin-bottom:10px;color:#1e1b4b">' + t + '</div>' + inner + '</div>'; };
+  var html = panel.innerHTML.split('<p style="color:#64748b;font-size:.85rem;margin-top:14px">')[0];
+
+  if (err) html += '<div style="background:#fef2f2;border:1.5px solid #fca5a5;border-radius:12px;padding:12px;margin-top:14px;font-size:.85rem;color:#991b1b">⚠️ Lecture impossible : ' + esc(err) + '<br>Vérifie les règles Firestore (lecture et écriture autorisées pour <b>infoclasse/stats_*</b>).</div>';
+  if (empty && !err) html += '<div style="background:#fffbeb;border:1.5px solid #fcd34d;border-radius:12px;padding:12px;margin-top:14px;font-size:.85rem;color:#92400e">Aucune statistique pour cette période. Elles se remplissent quand les élèves utilisent l’application (envoi toutes les 20 secondes). Les visites faites depuis l’espace enseignant ne sont pas comptées.</div>';
+
+  // Indicateurs
+  var kpi = function(v, l) { return '<div style="flex:1 1 44%;background:#eef2ff;border-radius:12px;padding:12px;text-align:center"><div style="font-size:1.5rem;font-weight:800;color:#4338ca">' + v + '</div><div style="font-size:.75rem;color:#475569">' + l + '</div></div>'; };
+  var ai = cur.ai || {};
+  html += '<div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:14px">' +
+    kpi(Object.keys(cur.vis || {}).length, 'Appareils actifs') +
+    kpi(_dashSum(cur.o) + _dashSum(cur.dl), 'Ouvertures / téléchargements') +
+    kpi(_dashSum(ai), 'Utilisations de l’IA') +
+    kpi(_dashSum(cur.qs), 'QCM terminés') + '</div>';
+
+  // Activité
+  var bars = [], labels = [];
+  if (_dashPeriod === 'q3') {
+    docsCur.slice().reverse().forEach(function(d, i) { bars.push(_dashSum(d.d)); labels.push(_MONTHS_FR[P.cur[P.cur.length - 1 - i].getMonth()].slice(0, 4) + '.'); });
+  } else {
+    var md = P.cur[0], nd = new Date(md.getFullYear(), md.getMonth() + 1, 0).getDate();
+    for (var dd = 1; dd <= nd; dd++) { bars.push((cur.d && cur.d[String(dd).padStart(2, '0')]) || 0); labels.push(dd); }
+  }
+  var mx = Math.max.apply(null, bars.concat([1]));
+  html += card('📈 Activité ' + (_dashPeriod === 'q3' ? 'par mois' : 'par jour — ' + _MONTHS_FR[P.cur[0].getMonth()]),
+    '<div style="display:flex;align-items:flex-end;gap:2px;height:90px">' + bars.map(function(v) { return '<div title="' + v + '" style="flex:1;background:' + (v ? '#6366f1' : '#e2e8f0') + ';border-radius:3px 3px 0 0;height:' + Math.max(3, Math.round(v / mx * 90)) + 'px"></div>'; }).join('') + '</div>' +
+    '<div style="display:flex;justify-content:space-between;font-size:.7rem;color:#94a3b8;margin-top:4px"><span>' + labels[0] + '</span><span>' + labels[labels.length - 1] + '</span></div>');
+
+  // Classes
+  var rows = CLASSES.map(function(c) {
+    var a = _dashClassScore(cur, idx, c.id), b = _dashClassScore(prev, idx, c.id), st, rank;
+    if (a.score === 0) { st = '⚪ Aucune activité'; rank = 0; }
+    else if (b.score >= 5 && a.score <= b.score * 0.6) { st = '🟠 En baisse (' + Math.round((a.score - b.score) / b.score * 100) + ' %)'; rank = 1; }
+    else if (b.score > 0 && a.score >= b.score * 1.2) { st = '🟢 En hausse (+' + Math.round((a.score - b.score) / b.score * 100) + ' %)'; rank = 3; }
+    else { st = '🔵 Stable'; rank = 2; }
+    return { name: c.name, a: a, st: st, rank: rank };
+  }).sort(function(x, y) { return x.rank - y.rank || x.a.score - y.a.score; });
+  var maxS = Math.max.apply(null, rows.map(function(r) { return r.a.score; }).concat([1]));
+  html += card('🏫 Classes (les plus à surveiller en premier)', rows.map(function(r) {
+    return '<div style="padding:8px 0;border-top:1px solid #f1f5f9"><div style="display:flex;justify-content:space-between;gap:8px;font-size:.88rem"><b>' + esc(r.name) + '</b><span style="font-size:.8rem">' + r.st + '</span></div>' +
+      '<div style="height:6px;background:#eef2ff;border-radius:3px;margin:6px 0"><div style="height:100%;width:' + Math.round(r.a.score / maxS * 100) + '%;background:#6366f1;border-radius:3px"></div></div>' +
+      '<div style="font-size:.74rem;color:#64748b">' + r.a.dev + ' appareil' + (r.a.dev > 1 ? 's' : '') + ' · ' + r.a.opens + ' ouvertures · ' + r.a.qcm + ' QCM</div></div>';
+  }).join(''));
+
+  // Documents les plus ouverts
+  var ids = Object.keys(idx.files);
+  var top = ids.map(function(id) { return { id: id, o: (cur.o && cur.o[id]) || 0, dl: (cur.dl && cur.dl[id]) || 0, f: idx.files[id] }; }).filter(function(x) { return x.o + x.dl > 0; }).sort(function(a, b) { return (b.o + b.dl) - (a.o + a.dl); }).slice(0, 10);
+  html += card('🔥 Documents les plus consultés', top.length ? top.map(function(x, i) {
+    return '<div style="padding:7px 0;border-top:1px solid #f1f5f9;font-size:.85rem"><b>' + (i + 1) + '. ' + esc(x.f.name) + '</b><div style="font-size:.74rem;color:#64748b">' + esc(x.f.className) + ' · ' + esc(_dashSubj(x.f.subjectId)) + ' — 👁 ' + x.o + ' · ⬇ ' + x.dl + '</div></div>';
+  }).join('') : '<p style="font-size:.85rem;color:#64748b;margin:0">Pas encore de données.</p>');
+
+  // Jamais ouverts
+  var unseen = ids.filter(function(id) { return !(cur.o && cur.o[id]) && !(cur.dl && cur.dl[id]); }).map(function(id) { return idx.files[id]; }).sort(_cmpName);
+  html += card('📭 Jamais ouverts sur la période (' + unseen.length + '/' + ids.length + ')', unseen.length ? unseen.slice(0, 12).map(function(f) {
+    return '<div style="padding:6px 0;border-top:1px solid #f1f5f9;font-size:.83rem">' + esc(f.name) + ' <span style="color:#94a3b8;font-size:.72rem">· ' + esc(f.className) + '</span></div>';
+  }).join('') + (unseen.length > 12 ? '<div style="font-size:.78rem;color:#64748b;margin-top:6px">… et ' + (unseen.length - 12) + ' autres</div>' : '') : '<p style="font-size:.85rem;color:#047857;margin:0">🎉 Tous les documents ont été consultés.</p>');
+
+  // IA
+  var tutor = Object.keys(cur.t || {}).map(function(id) { return { n: cur.t[id], f: idx.files[id] }; }).filter(function(x) { return x.f; }).sort(function(a, b) { return b.n - a.n; }).slice(0, 5);
+  html += card('🤖 Utilisation de l’IA',
+    '<div style="font-size:.85rem;line-height:1.8">📝 ' + (ai.summary || 0) + ' résumés · 💬 ' + (ai.tutor || 0) + ' questions au tuteur · 🤖 ' + (ai.correction || 0) + ' corrections · 📷 ' + (ai.copy || 0) + ' copies</div>' +
+    (tutor.length ? '<div style="margin-top:10px;font-weight:700;font-size:.82rem;color:#475569">Cours qui suscitent le plus de questions (notions à reprendre en classe ?)</div>' + tutor.map(function(x) { return '<div style="padding:6px 0;border-top:1px solid #f1f5f9;font-size:.83rem">' + esc(x.f.name) + ' <span style="color:#64748b">— ' + x.n + ' question' + (x.n > 1 ? 's' : '') + '</span></div>'; }).join('') : ''));
+
+  // QCM ratés
+  var qm = Object.keys(cur.qq || {}).map(function(h) { var n = cur.qq[h], w = (cur.qw && cur.qw[h]) || 0; return { h: h, n: n, w: w, rate: w / n, q: idx.qs[h] }; }).filter(function(x) { return x.n >= 3 && x.w > 0; }).sort(function(a, b) { return b.rate - a.rate || b.n - a.n; }).slice(0, 8);
+  html += card('🎯 Questions de QCM les plus ratées', qm.length ? qm.map(function(x) {
+    return '<div style="padding:8px 0;border-top:1px solid #f1f5f9;font-size:.83rem"><div>' + esc(x.q ? x.q.q : '(question supprimée)') + '</div><div style="font-size:.74rem;color:#b91c1c;margin-top:2px">' + Math.round(x.rate * 100) + ' % d’erreurs sur ' + x.n + ' réponses' + (x.q ? ' · ' + esc(x.q.className) + ' · ' + esc(_dashSubj(x.q.subjectId)) : '') + '</div></div>';
+  }).join('') : '<p style="font-size:.85rem;color:#64748b;margin:0">Pas assez de réponses (3 minimum par question).</p>');
+
+  html += '<div style="display:flex;gap:8px;margin-top:16px"><button type="button" onclick="_showAdminDashboard()" style="flex:1;min-height:46px;border-radius:12px;border:1.5px solid #c7d2fe;background:#fff;color:#4338ca;font-weight:700;cursor:pointer">↻ Actualiser</button>' +
+    '<button type="button" onclick="_dashTest()" style="flex:1;min-height:46px;border-radius:12px;border:1.5px solid #c7d2fe;background:#fff;color:#4338ca;font-weight:700;cursor:pointer">🧪 Tester l’enregistrement</button></div>' +
+    '<p style="font-size:.72rem;color:#94a3b8;margin-top:10px;line-height:1.5">Statistiques anonymes : aucun nom ni compte, seulement des compteurs par appareil. Un appareil = un téléphone ou navigateur.</p>';
+  panel.innerHTML = html;
+}
+async function _dashTest() {
+  try {
+    await db.collection('infoclasse').doc('stats_test').set({ t: { ok: firebase.firestore.FieldValue.increment(1) } }, { merge: true });
+    var d = await db.collection('infoclasse').doc('stats_test').get();
+    alert('✅ Enregistrement des statistiques : OK (lecture et écriture autorisées).' + (d.exists ? '' : ''));
+  } catch (e) {
+    alert('❌ Écriture refusée : ' + ((e && e.message) || e) + '\n\nDans la console Firebase → Firestore → Règles, autorise la lecture et l’écriture sur les documents « infoclasse/stats_* ».');
+  }
+}
+
+// ══════════════════════════════════════
+//  GÉNÉRATEUR DE SUJETS (sujet + corrigé + barème en une seule passe)
+// ══════════════════════════════════════
+var _eg = { tab: 'sujet', sujet: '', corrige: '', meta: {} };
+function _egInput() { return 'width:100%;min-height:46px;padding:0 12px;border:1.5px solid #c7d2fe;border-radius:12px;font:inherit;font-size:.92rem;box-sizing:border-box;background:#fff;color:#0f172a'; }
+function _egSchoolYear() { var d = new Date(), y = d.getFullYear(); return d.getMonth() >= 8 ? (y + '-' + (y + 1)) : ((y - 1) + '-' + y); }
+function _showExamGenerator() {
+  var panel = document.getElementById('admin-panel-view');
+  var inp = _egInput();
+  var lab = function(t) { return '<label style="display:block;font-weight:700;font-size:.82rem;color:#334155;margin:12px 0 4px">' + t + '</label>'; };
+  var opt = function(arr, sel) { return arr.map(function(v) { return '<option' + (v === sel ? ' selected' : '') + '>' + _escHtml(v) + '</option>'; }).join(''); };
+  panel.innerHTML =
+    '<button type="button" onclick="_showAdminPanel()" style="min-height:44px;border:0;background:none;color:#4338ca;font-weight:700;cursor:pointer;padding:0 4px">← Retour</button>' +
+    '<h2 style="font-family:Syne,sans-serif;font-size:1.2rem;font-weight:800;margin:4px 0 4px">📝 Générateur de sujets</h2>' +
+    '<p style="font-size:.8rem;color:#64748b;margin:0 0 6px">Sujet, corrigé et barème générés ensemble, puis téléchargeables en PDF ou Word.</p>' +
+    '<div id="eg-form">' +
+      lab('Classe') + '<select id="eg-class" style="' + inp + '">' + CLASSES.map(function(c) { return '<option value="' + c.id + '">' + _escHtml(c.name) + '</option>'; }).join('') + '</select>' +
+      lab('Matière') + '<select id="eg-subject" style="' + inp + '"></select>' +
+      lab('Type d’épreuve') + '<select id="eg-type" style="' + inp + '">' + opt(['Évaluation séquentielle', 'Devoir surveillé', 'Interrogation écrite', 'Composition', 'Examen blanc', 'Évaluation harmonisée'], 'Évaluation séquentielle') + '</select>' +
+      lab('Format du sujet') + '<select id="eg-format" style="' + inp + '"><option value="apc">APC : ressources + situation-problème</option><option value="classique">Classique : exercices numérotés</option></select>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">' +
+        '<div>' + lab('Durée') + '<select id="eg-duration" style="' + inp + '">' + opt(['30 min', '45 min', '1 h', '1 h 30', '2 h', '3 h'], '2 h') + '</select></div>' +
+        '<div>' + lab('Barème total') + '<select id="eg-total" style="' + inp + '">' + opt(['10', '20', '40'], '20') + '</select></div>' +
+        '<div>' + lab('Nombre d’exercices') + '<select id="eg-nex" style="' + inp + '">' + opt(['2', '3', '4', '5', '6'], '4') + '</select></div>' +
+        '<div>' + lab('Difficulté') + '<select id="eg-diff" style="' + inp + '">' + opt(['Facile', 'Moyenne', 'Mixte', 'Difficile'], 'Mixte') + '</select></div>' +
+      '</div>' +
+      lab('Cours à couvrir (3 maximum, facultatif)') + '<div id="eg-courses" style="border:1.5px solid #c7d2fe;border-radius:12px;padding:6px 10px;max-height:190px;overflow-y:auto;background:#fff"></div>' +
+      lab('Notions à évaluer ou consignes (facultatif)') + '<textarea id="eg-topics" rows="3" maxlength="1200" placeholder="Ex. : le matériel, les réseaux, pas de questions sur Excel…" style="' + inp + ';padding:10px 12px;resize:vertical"></textarea>' +
+      '<details style="margin-top:12px"><summary style="font-weight:700;font-size:.85rem;color:#4338ca;cursor:pointer;min-height:36px">En-tête du document</summary>' +
+        lab('Établissement') + '<input id="eg-school" style="' + inp + '" value="Collège Saint Thomas de Manjo">' +
+        lab('Année scolaire') + '<input id="eg-year" style="' + inp + '" value="' + _egSchoolYear() + '">' +
+        lab('Enseignant') + '<input id="eg-teacher" style="' + inp + '" value="ABANA JIMMY">' +
+        lab('Coefficient (facultatif)') + '<input id="eg-coef" style="' + inp + '" placeholder="Ex. : 2">' +
+      '</details>' +
+      '<button type="button" id="eg-go" style="width:100%;min-height:50px;margin-top:16px;border:0;border-radius:14px;background:#4f46e5;color:#fff;font-weight:700;font-size:1rem;cursor:pointer">✨ Générer le sujet et le corrigé</button>' +
+    '</div>' +
+    '<div id="eg-out"></div>';
+  var fillSubjects = function() {
+    var cls = CLASSES.find(function(c) { return c.id === document.getElementById('eg-class').value; }) || CLASSES[0];
+    document.getElementById('eg-subject').innerHTML = (cls.subjects || ['info']).map(function(sid) { return '<option value="' + sid + '">' + _escHtml(_dashSubj(sid)) + '</option>'; }).join('');
+    fillCourses();
+  };
+  var fillCourses = function() {
+    var cid = document.getElementById('eg-class').value, sid = document.getElementById('eg-subject').value;
+    var list = _listOfType(cid, sid, 'cours').filter(function(f) { return f && f.link; }).slice().sort(_cmpName);
+    var box = document.getElementById('eg-courses');
+    box.innerHTML = list.length ? list.map(function(f) {
+      return '<label style="display:flex;align-items:center;gap:10px;min-height:44px;font-size:.88rem;cursor:pointer"><input type="checkbox" class="eg-c" value="' + _escHtml(_fileIdOf(f.link)) + '" style="width:20px;height:20px"> <span>' + _escHtml(f.name) + '</span></label>';
+    }).join('') : '<div style="font-size:.82rem;color:#64748b;padding:10px 0">Aucun cours dans cette matière : le sujet suivra le programme de la classe.</div>';
+    Array.prototype.forEach.call(box.querySelectorAll('.eg-c'), function(cb) {
+      cb.onchange = function() { if (box.querySelectorAll('.eg-c:checked').length > 3) { cb.checked = false; showToast('3 cours maximum'); } };
+    });
+  };
+  document.getElementById('eg-class').onchange = fillSubjects;
+  document.getElementById('eg-subject').onchange = fillCourses;
+  document.getElementById('eg-go').onclick = _egGenerate;
+  fillSubjects();
+}
+function _egParse(text) {
+  var t = String(text || '').replace(/\r/g, '');
+  var mS = t.match(/===\s*SUJET\s*===\s*([\s\S]*?)(?:===\s*CORRIG[ÉE]\s*===|$)/i);
+  var mC = t.match(/===\s*CORRIG[ÉE]\s*===\s*([\s\S]*?)(?:===\s*FIN\s*===|$)/i);
+  return { sujet: (mS ? mS[1] : t).trim(), corrige: mC ? mC[1].trim() : '' };
+}
+async function _egGenerate() {
+  var g = function(id) { var e = document.getElementById(id); return e ? e.value : ''; };
+  var cls = CLASSES.find(function(c) { return c.id === g('eg-class'); }) || CLASSES[0];
+  var sid = g('eg-subject');
+  var courseIds = Array.prototype.map.call(document.querySelectorAll('.eg-c:checked'), function(c) { return c.value; }).filter(Boolean);
+  _eg.meta = { className: cls.name, subject: _dashSubj(sid), examType: g('eg-type'), duration: g('eg-duration'), total: g('eg-total'),
+    school: g('eg-school'), year: g('eg-year'), teacher: g('eg-teacher'), coef: g('eg-coef') };
+  var go = document.getElementById('eg-go'), out = document.getElementById('eg-out');
+  go.disabled = true; go.textContent = '⏳ Rédaction en cours… (30 à 90 secondes)'; out.innerHTML = '';
+  try {
+    var text = await nexoraAI({ mode: 'exam', className: _eg.meta.className, subject: _eg.meta.subject, examType: _eg.meta.examType, format: g('eg-format'),
+      duration: _eg.meta.duration, total: _eg.meta.total, nEx: g('eg-nex'), difficulty: g('eg-diff'), topics: g('eg-topics'), courseIds: courseIds });
+    var r = _egParse(text);
+    if (!r.sujet) throw new Error('Réponse vide, réessaie.');
+    _eg.sujet = r.sujet; _eg.corrige = r.corrige; _eg.tab = 'sujet';
+    _egRenderResult();
+    out.scrollIntoView({ behavior: 'smooth' });
+  } catch (e) {
+    out.innerHTML = '<p style="color:#b91c1c;font-size:.9rem">⚠️ ' + _escHtml(e.message || e) + '</p>';
+  }
+  go.disabled = false; go.textContent = '✨ Générer le sujet et le corrigé';
+}
+function _egRenderResult() {
+  var out = document.getElementById('eg-out'), tab = _eg.tab;
+  var tb = function(k, l) { var on = tab === k; return '<button type="button" data-tab="' + k + '" style="flex:1;min-height:44px;border:1.5px solid #c7d2fe;border-radius:12px;background:' + (on ? '#4f46e5' : '#fff') + ';color:' + (on ? '#fff' : '#4338ca') + ';font-weight:700;cursor:pointer">' + l + '</button>'; };
+  var bt = 'min-height:46px;border-radius:12px;font-weight:700;cursor:pointer;font-size:.9rem;border:1.5px solid #c7d2fe;background:#fff;color:#4338ca';
+  out.innerHTML = '<div style="margin-top:20px;border-top:2px solid #e2e8f0;padding-top:16px">' +
+    '<div style="display:flex;gap:8px">' + tb('sujet', '📄 Sujet') + tb('corrige', '✅ Corrigé et barème') + '</div>' +
+    '<p style="font-size:.74rem;color:#64748b;margin:10px 0 6px">Tu peux modifier le texte avant de télécharger (titres : « ## », gras : « **texte** »).</p>' +
+    '<textarea id="eg-text" style="width:100%;min-height:48vh;padding:12px;border:1.5px solid #c7d2fe;border-radius:12px;font:inherit;font-size:.9rem;line-height:1.5;box-sizing:border-box;resize:vertical"></textarea>' +
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">' +
+      '<button type="button" id="eg-pdf" style="' + bt + ';background:#4f46e5;color:#fff;border:0">⬇ PDF</button>' +
+      '<button type="button" id="eg-word" style="' + bt + '">⬇ Word</button>' +
+      '<button type="button" id="eg-copy" style="' + bt + '">📋 Copier</button>' +
+      '<button type="button" id="eg-regen" style="' + bt + '">↻ Régénérer</button>' +
+    '</div></div>';
+  var ta = document.getElementById('eg-text');
+  ta.value = tab === 'sujet' ? _eg.sujet : (_eg.corrige || 'Aucun corrigé reçu : clique sur « Régénérer ».');
+  ta.oninput = function() { if (_eg.tab === 'sujet') _eg.sujet = ta.value; else _eg.corrige = ta.value; };
+  Array.prototype.forEach.call(out.querySelectorAll('[data-tab]'), function(b) { b.onclick = function() { _eg.tab = b.getAttribute('data-tab'); _egRenderResult(); }; });
+  document.getElementById('eg-pdf').onclick = function() { _egDownload('pdf', this); };
+  document.getElementById('eg-word').onclick = function() { _egDownload('word', this); };
+  document.getElementById('eg-copy').onclick = function() { try { navigator.clipboard.writeText(ta.value).then(function() { showToast('📋 Copié'); }); } catch (e) { showToast('Copie impossible'); } };
+  document.getElementById('eg-regen').onclick = _egGenerate;
+}
+function _egHeader(kind) {
+  var m = _eg.meta, isSujet = kind === 'sujet';
+  return [
+    { text: String(m.school || '').toUpperCase(), size: 13, bold: true, center: true },
+    { text: 'Année scolaire ' + (m.year || '') + (m.teacher ? '   ·   Enseignant : ' + m.teacher : ''), size: 10, center: true },
+    { text: 'Classe : ' + m.className + '   ·   Matière : ' + m.subject, size: 10, center: true },
+    { text: 'Durée : ' + m.duration + '   ·   ' + (m.coef ? 'Coefficient : ' + m.coef + '   ·   ' : '') + 'Barème : /' + m.total, size: 10, center: true, space: 8 },
+    { text: (isSujet ? '' : 'CORRIGÉ ET BARÈME — ') + String(m.examType || '').toUpperCase(), size: 15, bold: true, center: true, space: 8 },
+    isSujet ? { text: 'Nom et prénoms : ................................................   N° : .......   Note : ....... / ' + m.total, size: 10, space: 6 } : null
+  ];
+}
+async function _egDownload(fmt, btn) {
+  var text = document.getElementById('eg-text').value, kind = _eg.tab;
+  if (!text.trim()) return;
+  var m = _eg.meta, base = (kind === 'sujet' ? 'Sujet' : 'Corrigé') + ' - ' + _safeFileName(m.examType) + ' - ' + _safeFileName(m.className) + ' - ' + _safeFileName(m.subject);
+  var opts = { headerLines: _egHeader(kind), footer: m.school + ' · ' + (m.year || '') };
+  if (fmt === 'word') { _saveBlob(_aiMakeWord(base, '', text, opts), base + '.doc'); showToast('⬇ Word téléchargé'); return; }
+  var old = btn.textContent; btn.disabled = true; btn.textContent = '⏳ Création…';
+  try { _saveBlob(await _aiMakePdf(base, '', text, opts), base + '.pdf'); showToast('⬇ PDF téléchargé'); }
+  catch (e) { showToast('⚠️ PDF impossible : ' + (e.message || e) + ' — utilise Word.'); }
+  btn.disabled = false; btn.textContent = old;
+}
 
 // Résumé ou correction directe du document choisi (aucune saisie pour l'élève)
 function _aiAuto(mode, fileName, encLink) {
@@ -4886,6 +5237,7 @@ function openFile(encodedLink) {
   var link = decodeURIComponent(encodedLink);
   if (!link || link === '#') { showToast('🔗 Lien pas encore configuré'); return; }
   var id = _driveIdFromLink(link);
+  _statEvt('open', id || _statHash(link));
   if (id) {
     window.open('https://drive.google.com/file/d/' + id + '/view?usp=sharing', '_blank');
   } else {
@@ -4897,6 +5249,7 @@ function downloadFile(encodedLink) {
   var link = decodeURIComponent(encodedLink);
   if (!link || link === '#') { showToast('🔗 Lien pas encore configuré'); return; }
   var id = _driveIdFromLink(link);
+  _statEvt('dl', id || _statHash(link));
   if (id) {
     // format de téléchargement public
     window.open('https://drive.google.com/uc?export=download&id=' + id, '_blank');
@@ -5017,6 +5370,7 @@ function checkQCM(questions, total) {
   });
   qcmChecked = true;
   const pct  = Math.round((score / total) * 100);
+  try { _statQcm(currentClass, currentSubject, questions.map(function(q, qi) { return { h: _statHash(q.q), ok: qcmAnswers[qi] === q.ans, answered: qcmAnswers[qi] !== undefined }; }), pct); } catch (e) {}
   const res  = document.getElementById('qcm-result');
   res.style.display = 'block';
   res.innerHTML = `
@@ -5037,6 +5391,7 @@ const ADMIN_PASS = 'jimmympia';
 function adminLogin() {
   const pass = document.getElementById('admin-pass').value;
   if (pass === ADMIN_PASS) {
+    window._nxIsAdmin = true;   // les visites de l'enseignant ne comptent pas dans les statistiques
     document.getElementById('admin-login-view').style.display  = 'none';
     document.getElementById('admin-panel-view').style.display  = 'block';
     _showAdminPanel();
@@ -5221,6 +5576,8 @@ async function adminReshareAllFiles() {
     <p style="font-size:.75rem;color:var(--muted);margin-bottom:16px">Classes, matières et sous-menus</p>
     <div class="divider"></div>
     <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px">
+      <button onclick="_showAdminDashboard()" style="width:100%;padding:12px;border-radius:12px;border:0;background:#4f46e5;color:#fff;font-weight:700;font-size:.9rem;cursor:pointer;font-family:'Outfit',sans-serif">📊 Tableau de bord</button>
+      <button onclick="_showExamGenerator()" style="width:100%;padding:12px;border-radius:12px;border:0;background:#0ea5e9;color:#fff;font-weight:700;font-size:.9rem;cursor:pointer;font-family:'Outfit',sans-serif">📝 Générateur de sujets</button>
       <button onclick="_showAdminSubjects()" style="width:100%;padding:12px;border-radius:12px;border:1.5px solid rgba(99,102,241,.35);background:rgba(99,102,241,.08);color:#4338ca;font-weight:700;font-size:.85rem;cursor:pointer;font-family:Syne,sans-serif">📚 Gérer les matières</button>
       <button onclick="_showAdminContentTypes()" style="width:100%;padding:12px;border-radius:12px;border:1.5px solid rgba(249,115,22,.4);background:rgba(249,115,22,.08);color:#c2410c;font-weight:700;font-size:.85rem;cursor:pointer;font-family:Syne,sans-serif">📁 Gérer les types de contenu</button>
       <button onclick="_showAdminSeqMenus()" style="width:100%;padding:12px;border-radius:12px;border:1.5px solid rgba(139,92,246,.35);background:rgba(139,92,246,.08);color:#6d28d9;font-weight:700;font-size:.85rem;cursor:pointer;font-family:Syne,sans-serif">🗂️ Gérer les sous-menus (séquences)</button>
