@@ -70,6 +70,7 @@ async function fetchDriveFile(id, env) {
   }
   return { error: last };
 }
+
 // Type réel d'un fichier d'après ses premiers octets
 function sniff(buf) {
   const b = new Uint8Array(buf.slice(0, 16));
@@ -168,6 +169,42 @@ async function zipToText(buf) {
   }
   return null;
 }
+// Anciens formats Office (.doc, .ppt, .xls) : récupération « au mieux » du texte brut
+function oleToText(buf) {
+  const b = new Uint8Array(buf), found = [];
+  const dec1252 = new TextDecoder('windows-1252'), dec16 = new TextDecoder('utf-16le');
+  const wordy = (t) => {
+    const letters = (t.match(/[A-Za-zÀ-ÿ]/g) || []).length, spaces = (t.match(/ /g) || []).length;
+    return t.length >= 18 && letters / t.length >= 0.6 && spaces >= 2 && !/[\u00C3\u00C2][\u0080-\u00BF]/.test(t);
+  };
+  // 1) texte en 8 bits (Windows-1252)
+  let start = -1;
+  const ok8 = (c) => (c >= 0x20 && c <= 0x7E) || c >= 0xA0 || c === 0x0D || c === 0x0A || c === 0x09 || c === 0x07 || c === 0x0B || (c >= 0x91 && c <= 0x97) || c === 0x80;
+  for (let i = 0; i <= b.length; i++) {
+    if (i < b.length && ok8(b[i])) { if (start < 0) start = i; continue; }
+    if (start >= 0 && i - start >= 18) { const t = dec1252.decode(b.subarray(start, i)); if (wordy(t)) found.push({ at: start, t }); }
+    start = -1;
+  }
+  // 2) texte en UTF-16 (Word 97 « Unicode »)
+  for (const par of [0, 1]) {
+    start = -1;
+    for (let i = par; i + 1 <= b.length; i += 2) {
+      const lo = b[i], hi = i + 1 < b.length ? b[i + 1] : 1;
+      const good = hi === 0 ? ok8(lo) && lo < 0x80 || (hi === 0 && lo >= 0xA0) : (hi === 0x20 && (lo === 0x19 || lo === 0x18 || lo === 0x1C || lo === 0x1D || lo === 0x13 || lo === 0x14 || lo === 0x26)) || (hi === 0x01 && lo === 0x53);
+      if (good) { if (start < 0) start = i; continue; }
+      if (start >= 0 && i - start >= 36) { const t = dec16.decode(b.subarray(start, i)); if (wordy(t)) found.push({ at: start, t }); }
+      start = -1;
+    }
+  }
+  found.sort((a, c) => a.at - c.at);
+  const seen = new Set(), out = [];
+  for (const f of found) {
+    const t = f.t.replace(/\r\n?|\u000B/g, '\n').replace(/\u0007/g, ' | ').replace(/[\u0000-\u0008\u000C\u000E-\u001F]/g, '').trim();
+    if (!t || seen.has(t) || /Microsoft (Office )?(Word|PowerPoint|Excel)|MSWordDoc|Word\.Document|Normal\.dot|Times New Roman|Liberation|Calibri|Arial Unicode|Courier New|Default Paragraph Font|Table Normal|Heading \d|Body Text|Root Entry|SummaryInformation/i.test(t.slice(0, 80)) && t.length < 80) continue;
+    seen.add(t); out.push(t);
+  }
+  return out.join('\n');
+}
 function rtfToText(t) {
   return t.replace(/\\par[d]?/g, '\n').replace(/\\'([0-9a-f]{2})/gi, (m, h) => String.fromCharCode(parseInt(h, 16)))
     .replace(/\\[a-z]+-?\d* ?/gi, '').replace(/[{}]/g, '');
@@ -180,21 +217,22 @@ async function driveContentParts(id, env) {
   const buf = got.buf;
   if (buf.byteLength > MAX_BYTES) return { error: 'taille' };
   const kind = sniff(buf);
-  if (kind === 'pdf') return { parts: [{ inline_data: { mime_type: 'application/pdf', data: toBase64(buf) } }] };
-  if (kind.startsWith('image/')) return { parts: [{ inline_data: { mime_type: kind, data: toBase64(buf) } }] };
+  if (kind === 'pdf') return { kind: 'PDF', parts: [{ inline_data: { mime_type: 'application/pdf', data: toBase64(buf) } }] };
+  if (kind.startsWith('image/')) return { kind: 'Image', parts: [{ inline_data: { mime_type: kind, data: toBase64(buf) } }] };
   let text = null;
   try {
     if (kind === 'zip') text = await zipToText(buf);
     else if (kind === 'rtf') text = rtfToText(new TextDecoder().decode(buf));
+    else if (kind === 'ole') { text = oleToText(buf); if (text && text.replace(/\s+/g, '').length > 60) text = 'AVIS : texte récupéré d’un ancien format Office (.doc, .ppt ou .xls) ; la mise en page et les images sont perdues, certains passages peuvent être incomplets.\n' + text; else text = null; }
     else if (kind === 'text') text = new TextDecoder().decode(buf);
   } catch (e) { text = null; }
-  if (text && text.replace(/\s+/g, '').length > 20) return { parts: [{ text: 'CONTENU DU DOCUMENT (texte extrait) :\n' + text.slice(0, 150000) }] };
+  if (text && text.replace(/\s+/g, '').length > 20) return { kind: kind === 'ole' ? 'Ancien format Office (texte récupéré)' : (kind === 'zip' ? 'Word / PowerPoint / Excel (texte extrait)' : 'Texte'), chars: text.length, parts: [{ text: 'CONTENU DU DOCUMENT (texte extrait) :\n' + text.slice(0, 150000) }] };
   return { error: 'format:' + kind };
 }
 function driveMessage(code) {
   if (code === 'prive') return 'Ce document n’est pas public sur Google Drive : il demande une connexion. Ouvre Gérer → « Re-partager tous les fichiers », ou règle son partage sur « Toute personne disposant du lien » (Lecteur).';
   if (code === 'taille') return 'Document trop volumineux (20 Mo maximum).';
-  if (code === 'format:ole') return 'Ce document est dans un ancien format (.doc, .ppt ou .xls). Ouvre-le dans Drive et enregistre-le en .docx, .pptx, .xlsx ou PDF.';
+  if (code === 'format:ole') return 'Ce document est dans un ancien format Office (.doc, .ppt, .xls) dont le texte n’a pas pu être lu. Dans Gérer, utilise « Convertir les documents Word en PDF ».';
   if (code.startsWith('format:')) return 'Ce type de fichier n’est pas pris en charge. Formats lus : PDF, images (JPG, PNG, WebP), Word (.docx), PowerPoint (.pptx), Excel (.xlsx), OpenDocument, texte.';
   if (code === 'reseau') return 'Impossible de joindre Google Drive depuis le serveur. Réessaie dans un instant.';
   return 'Google Drive a refusé le téléchargement (' + code.replace('http:', 'code ') + ').';
@@ -344,7 +382,27 @@ async function handle(request, env) {
 
     let body;
     try { body = await request.json(); } catch { return json(env, { error: 'Requête invalide' }, 400, request); }
-    const mode = ['correction', 'tutor', 'copy', 'exam', 'index', 'classify', 'cards'].includes(body.mode) ? body.mode : 'summary';
+    const mode = ['correction', 'tutor', 'copy', 'exam', 'index', 'classify', 'cards', 'probe', 'ping'].includes(body.mode) ? body.mode : 'summary';
+    if (mode === 'ping') {
+      const ipp = request.headers.get('CF-Connecting-IP') || 'inconnu';
+      if (rateLimited('ping:' + ipp, 15)) return json(env, { error: 'Trop de tests. Réessaie dans quelques minutes.' }, 429, request);
+      const pr = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': KEY },
+        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Réponds uniquement par le mot : OK' }] }], generationConfig: { maxOutputTokens: 30 } }),
+      });
+      const pd = await pr.json();
+      if (!pr.ok) return json(env, { error: 'Gemini a refusé la requête : ' + ((pd.error && pd.error.message) || pr.status) + ' (modèle utilisé : ' + model + ')' }, 502, request);
+      return json(env, { text: 'OK · modèle ' + model }, 200, request);
+    }
+    if (mode === 'probe') {
+      const ipq = request.headers.get('CF-Connecting-IP') || 'inconnu';
+      if (rateLimited('probe:' + ipq, 200)) return json(env, { error: 'Trop de vérifications. Réessaie dans quelques minutes.' }, 429, request);
+      const pid = driveId(body);
+      if (!pid) return json(env, { error: 'Lien Google Drive sans identifiant.' }, 400, request);
+      const pc = await driveContentParts(pid, env);
+      if (pc.error) return json(env, { error: driveMessage(pc.error), code: pc.error }, 422, request);
+      return json(env, { text: JSON.stringify({ kind: pc.kind || 'Autre', chars: pc.chars || 0 }) }, 200, request);
+    }
     const JSON_MODES = ['index', 'classify', 'cards'];
     if (JSON_MODES.includes(mode)) {
       const ipj = request.headers.get('CF-Connecting-IP') || 'inconnu';
