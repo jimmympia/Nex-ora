@@ -70,7 +70,6 @@ async function fetchDriveFile(id, env) {
   }
   return { error: last };
 }
-
 // Type réel d'un fichier d'après ses premiers octets
 function sniff(buf) {
   const b = new Uint8Array(buf.slice(0, 16));
