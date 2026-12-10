@@ -1,0 +1,8 @@
+{
+  // Worker IA de NEXORA (déployé automatiquement depuis GitHub)
+  "name": "nexora-ai",
+  "main": "src/nexora-ai.js",
+  "compatibility_date": "2025-09-01",
+  // Garde les variables saisies dans le tableau de bord Cloudflare (MODEL, ALLOWED_ORIGIN…)
+  "keep_vars": true
+}
