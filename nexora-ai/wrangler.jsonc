@@ -5,4 +5,5 @@
   "compatibility_date": "2025-09-01",
   // Garde les variables saisies dans le tableau de bord Cloudflare (MODEL, ALLOWED_ORIGIN…)
   "keep_vars": true
+"vars": { "MODEL_FALLBACKS": "gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.5-flash" }
 }
