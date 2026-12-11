@@ -274,6 +274,21 @@ function geminiError(r) {
   return 'Erreur du service IA : ' + msg.slice(0, 200);
 }
 
+// ── Mode hors ligne : l'application télécharge un document (PDF ou image) via le worker ──
+async function serveFile(request, env, fid) {
+  const ip = request.headers.get('CF-Connecting-IP') || 'inconnu';
+  if (rateLimited('file:' + ip, 150)) return json(env, { error: 'Trop de téléchargements en peu de temps. Réessaie dans quelques minutes.' }, 429, request);
+  const id = String(fid).replace(/[^\w-]/g, '');
+  if (!id) return json(env, { error: 'Identifiant manquant.' }, 400, request);
+  const got = await getFileCached(id, env);
+  if (got.error) return json(env, { error: driveMessage(got.error), code: got.error }, 422, request);
+  if (got.buf.byteLength > MAX_BYTES) return json(env, { error: 'Document trop volumineux pour le mode hors ligne (20 Mo maximum).', code: 'taille' }, 413, request);
+  const kind = sniff(got.buf);
+  const types = { pdf: 'application/pdf', 'image/jpeg': 'image/jpeg', 'image/png': 'image/png', 'image/webp': 'image/webp' };
+  if (!types[kind]) return json(env, { error: 'Ce type de fichier ne peut pas être lu hors ligne. Convertis-le en PDF (Gérer → Convertir les documents Word en PDF).', code: 'format:' + kind }, 415, request);
+  return new Response(got.buf, { status: 200, headers: Object.assign({ 'Content-Type': types[kind], 'Cache-Control': 'no-store', 'X-Content-Kind': kind, 'Access-Control-Expose-Headers': 'X-Content-Kind' }, cors(env, request)) });
+}
+
 // ── Cache mémoire du PDF (évite de retélécharger le cours à chaque question du tuteur) ──
 const PDF_CACHE = new Map();
 const CARDS_CACHE = new Map();
@@ -282,7 +297,7 @@ async function getFileCached(id, env) {
   const hit = PDF_CACHE.get(id);
   if (hit && Date.now() - hit.t < 15 * 60 * 1000) return { buf: hit.buf };
   const got = await fetchDriveFile(id, env);
-  if (got.buf) {
+  if (got.buf && got.buf.byteLength <= 6 * 1024 * 1024) {   // on ne garde en mémoire que les fichiers ≤ 6 Mo
     if (PDF_CACHE.size >= 6) PDF_CACHE.delete(PDF_CACHE.keys().next().value);
     PDF_CACHE.set(id, { buf: got.buf, t: Date.now() });
   }
@@ -399,6 +414,8 @@ export default {
     if (request.method === 'OPTIONS') return new Response(null, { headers: cors(env, request) });
     // Test rapide : ouvre l'adresse du worker dans le navigateur
     if (request.method === 'GET') {
+      const gf = new URL(request.url).searchParams.get('file');
+      if (gf) { try { return await serveFile(request, env, gf); } catch (e) { return json(env, { error: 'Erreur du serveur : ' + ((e && e.message) || e) }, 500, request); } }
       return json(env, { status: 'ok', cleGemini: !!env.GEMINI_API_KEY, modele: env.MODEL || 'gemini-3.6-flash' }, 200, request);
     }
     if (request.method !== 'POST') return json(env, { error: 'Méthode non autorisée' }, 405, request);
