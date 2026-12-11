@@ -2317,6 +2317,7 @@ button:focus-visible,.dl-btn:focus-visible,.back-btn:focus-visible,.home-btn:foc
     <input type="text" placeholder="Rechercher un cours, exercice…" id="search-input" oninput="handleSearch(this.value)">
   </div>
   <div id="nx-review-card"></div>
+  <div id="nx-offline-card"></div>
   <div id="nx-install"><div style="font-size:1.8rem">📲</div><div class="t"><b>Installer NEXORA</b>Ouvre l'application d'un seul toucher, même sans Internet.</div><button class="go" type="button" onclick="nxInstall()">Installer</button><button class="x" type="button" onclick="nxInstallDismiss()" aria-label="Fermer">✕</button></div>
 
   <div class="section-title">Choisir un niveau</div>
@@ -2537,7 +2538,7 @@ button:focus-visible,.dl-btn:focus-visible,.back-btn:focus-visible,.home-btn:foc
 </nav>
 
 <footer class="app-footer">
-  Préparé par <strong>ABANA JIMMY</strong> · v19 déc. 10 · <a href="#" id="nx-foot-install" onclick="nxInstall();return false" style="color:inherit;font-weight:700;text-decoration:none">📲 Installer</a>
+  Préparé par <strong>ABANA JIMMY</strong> · v20 déc. 11 · <a href="#" id="nx-foot-install" onclick="nxInstall();return false" style="color:inherit;font-weight:700;text-decoration:none">📲 Installer</a>
 </footer>
 
 <div class="toast" id="toast"></div>
@@ -3810,6 +3811,9 @@ function init() {
     refreshContribBadge();
     _cfInitBatch();
     loadSearchIndex();
+    _offLoadMeta().then(function() {
+      if (_offCount() && navigator.onLine !== false) _offPrepareLibs();
+    });
     _renderReviewCard();
     _handleDeepLink();
   });
@@ -6186,6 +6190,15 @@ function _diagRun() {
       add(false, "Base de données (Firestore)", (e && e.message || e) + " → règles Firestore à ouvrir pour infoclasse/stats_*");
     }
     add(window.gapi && window.google && google.accounts ? true : "warn", "Google (Drive / Picker)", (window.gapi ? "gapi ✓" : "gapi ✗") + " · " + (window.google && google.accounts ? "connexion Google ✓" : "connexion Google ✗") + (window.gapi && window.google ? "" : " (chargement bloqué ou lent)"));
+    var idbOk = !!window.indexedDB, cacheOk = !!window.caches, libsOk = false;
+    try {
+      if (cacheOk) {
+        var cc = yield caches.open("nx-lib-v1");
+        libsOk = !!(yield cc.match(_PDFJS_BASE + "pdf.min.mjs")) && !!(yield cc.match(_PDFJS_BASE + "pdf.worker.min.mjs"));
+      }
+    } catch (e) {
+    }
+    add(idbOk && cacheOk ? libsOk || !_offCount() ? true : "warn" : false, "Mode hors ligne", (idbOk ? "stockage ✓" : "stockage ✗") + " · " + (cacheOk ? "cache ✓" : "cache ✗") + " · visionneuse PDF " + (libsOk ? "prête hors ligne ✓" : "pas encore mise de côté") + " · " + _offCount() + " document(s) enregistré(s)");
     add(location.protocol === "file:" ? "warn" : true, "Publication", location.protocol === "file:" ? "ouverte depuis un fichier local : les liens et le QR ne marchent qu’en ligne" : "en ligne : " + location.origin);
     go.disabled = false;
     go.textContent = "↻ Relancer le diagnostic";
@@ -6413,6 +6426,480 @@ function _aiCacheSet(key, text) {
     }
   } catch (e) {
   }
+}
+var _off = { ids: {}, meta: {}, pdfjs: null, running: false, stop: false, status: "", last: "" };
+var _PDFJS_BASE = "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.2.108/legacy/build/";
+function _offDb() {
+  return new Promise(function(res, rej) {
+    if (!window.indexedDB) {
+      rej(new Error("Stockage indisponible sur ce navigateur"));
+      return;
+    }
+    var r = indexedDB.open("nexora-offline", 1);
+    r.onupgradeneeded = function() {
+      var d = r.result;
+      d.createObjectStore("meta", { keyPath: "id" });
+      d.createObjectStore("files", { keyPath: "id" });
+    };
+    r.onsuccess = function() {
+      res(r.result);
+    };
+    r.onerror = function() {
+      rej(r.error || new Error("Stockage impossible"));
+    };
+  });
+}
+function _offReq(store, mode, fn) {
+  return _offDb().then(function(db2) {
+    return new Promise(function(res, rej) {
+      var tx = db2.transaction(store, mode), req = fn(tx.objectStore(store));
+      tx.oncomplete = function() {
+        res(req ? req.result : void 0);
+      };
+      tx.onerror = function() {
+        rej(tx.error || new Error("Écriture impossible"));
+      };
+      tx.onabort = function() {
+        rej(tx.error || new Error("Espace de stockage insuffisant"));
+      };
+    });
+  });
+}
+function _offLoadMeta() {
+  return __async(this, null, function* () {
+    try {
+      var all = yield _offReq("meta", "readonly", function(st) {
+        return st.getAll();
+      });
+      _off.ids = {};
+      _off.meta = {};
+      (all || []).forEach(function(m) {
+        _off.ids[m.id] = 1;
+        _off.meta[m.id] = m;
+      });
+    } catch (e) {
+    }
+    _renderOfflineCard();
+  });
+}
+function _offCount() {
+  return Object.keys(_off.ids).length;
+}
+function _offBytes() {
+  var t = 0;
+  Object.keys(_off.meta).forEach(function(k) {
+    t += _off.meta[k].size || 0;
+  });
+  return t;
+}
+function _offFmt(b) {
+  return b >= 1048576 ? (b / 1048576).toFixed(b >= 10485760 ? 0 : 1) + " Mo" : Math.max(1, Math.round(b / 1024)) + " Ko";
+}
+function _offParseSize(t) {
+  var m = String(t || "").match(/([\d.,]+)\s*(Ko|Mo|Go)/i);
+  if (!m) return 0;
+  var v = parseFloat(m[1].replace(",", ".")) || 0, u = m[2].toLowerCase();
+  return v * (u === "go" ? 1073741824 : u === "mo" ? 1048576 : 1024);
+}
+function _offSave(id, name, className) {
+  return __async(this, null, function* () {
+    var r;
+    try {
+      r = yield fetch(_nexoraAIUrl() + "?file=" + encodeURIComponent(id));
+    } catch (e) {
+      var er = new Error("Pas de connexion au serveur. Réessaie avec Internet.");
+      er.code = "reseau";
+      throw er;
+    }
+    if (!r.ok) {
+      var j = {};
+      try {
+        j = yield r.json();
+      } catch (e) {
+      }
+      var err = new Error(j.error || "Erreur " + r.status);
+      err.code = j.code || "http" + r.status;
+      throw err;
+    }
+    var buf = yield r.arrayBuffer(), mime = r.headers.get("content-type") || "application/pdf";
+    var meta = { id, name, size: buf.byteLength, mime, className: className || "", savedAt: Date.now() };
+    yield _offReq("files", "readwrite", function(st) {
+      return st.put({ id, buf, mime });
+    });
+    yield _offReq("meta", "readwrite", function(st) {
+      return st.put(meta);
+    });
+    _off.ids[id] = 1;
+    _off.meta[id] = meta;
+    try {
+      if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+    } catch (e) {
+    }
+  });
+}
+function _offDelete(id) {
+  return __async(this, null, function* () {
+    yield _offReq("files", "readwrite", function(st) {
+      return st.delete(id);
+    });
+    yield _offReq("meta", "readwrite", function(st) {
+      return st.delete(id);
+    });
+    delete _off.ids[id];
+    delete _off.meta[id];
+  });
+}
+function _offClearAll() {
+  return __async(this, null, function* () {
+    yield _offReq("files", "readwrite", function(st) {
+      return st.clear();
+    });
+    yield _offReq("meta", "readwrite", function(st) {
+      return st.clear();
+    });
+    _off.ids = {};
+    _off.meta = {};
+  });
+}
+function _offLibText(name) {
+  return __async(this, null, function* () {
+    var url = _PDFJS_BASE + name, cache = null;
+    try {
+      if (window.caches) cache = yield caches.open("nx-lib-v1");
+    } catch (e) {
+    }
+    if (cache) {
+      var hit = yield cache.match(url);
+      if (hit) return yield hit.text();
+    }
+    var r = yield fetch(url);
+    if (!r.ok) throw new Error("Bibliothèque PDF indisponible");
+    var t = yield r.text();
+    if (cache) {
+      try {
+        yield cache.put(url, new Response(t, { headers: { "content-type": "text/javascript" } }));
+      } catch (e) {
+      }
+    }
+    return t;
+  });
+}
+function _offPrepareLibs() {
+  return _offLibText("pdf.min.mjs").then(function() {
+    return _offLibText("pdf.worker.min.mjs");
+  }).catch(function() {
+  });
+}
+function _loadPdfJs() {
+  return __async(this, null, function* () {
+    if (_off.pdfjs) return _off.pdfjs;
+    var main = yield _offLibText("pdf.min.mjs"), worker = yield _offLibText("pdf.worker.min.mjs");
+    var mu = URL.createObjectURL(new Blob([main], { type: "text/javascript" })), wu = URL.createObjectURL(new Blob([worker], { type: "text/javascript" }));
+    var lib = yield new Function("u", "return import(u)")(mu);
+    lib.GlobalWorkerOptions.workerSrc = wu;
+    _off.pdfjs = lib;
+    return lib;
+  });
+}
+function _vwClose() {
+  var v = document.getElementById("nx-viewer");
+  if (v) {
+    if (v._cleanup) v._cleanup();
+    v.parentNode.removeChild(v);
+  }
+  document.body.style.overflow = "";
+}
+function _offOpen(id, name) {
+  return __async(this, null, function* () {
+    var rec;
+    try {
+      rec = yield _offReq("files", "readonly", function(st) {
+        return st.get(id);
+      });
+    } catch (e) {
+      rec = null;
+    }
+    if (!rec) {
+      showToast("Document non trouvé sur ce téléphone");
+      delete _off.ids[id];
+      return false;
+    }
+    _vwClose();
+    var v = document.createElement("div");
+    v.id = "nx-viewer";
+    v.style.cssText = "position:fixed;left:0;top:0;right:0;bottom:0;z-index:20000;background:#334155;display:flex;flex-direction:column;font-family:Outfit,Arial,sans-serif";
+    var bs = "min-width:44px;min-height:44px;border:0;border-radius:10px;background:#475569;color:#fff;font-size:1.2rem;font-weight:700;cursor:pointer";
+    v.innerHTML = '<div style="display:flex;align-items:center;gap:6px;padding:8px;background:#1e293b;color:#fff;padding-top:max(8px,env(safe-area-inset-top))"><button type="button" id="vw-x" aria-label="Fermer" style="' + bs + '">✕</button><div style="flex:1;min-width:0;font-size:.85rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">📥 ' + _escHtml(name || (_off.meta[id] || {}).name || "Document") + '</div><span id="vw-pg" style="font-size:.78rem;color:#cbd5e1;min-width:46px;text-align:center"></span><button type="button" id="vw-m" aria-label="Réduire" style="' + bs + '">−</button><button type="button" id="vw-p" aria-label="Agrandir" style="' + bs + '">+</button></div><div id="vw-body" style="flex:1;overflow:auto;-webkit-overflow-scrolling:touch;padding:10px 6px"></div>';
+    document.body.appendChild(v);
+    document.body.style.overflow = "hidden";
+    document.getElementById("vw-x").onclick = _vwClose;
+    var body = document.getElementById("vw-body"), pgEl = document.getElementById("vw-pg");
+    var blob = new Blob([rec.buf], { type: rec.mime });
+    if (/^image\//.test(rec.mime)) {
+      var url = URL.createObjectURL(blob);
+      body.innerHTML = '<img src="' + url + '" alt="" style="display:block;max-width:100%;margin:0 auto;background:#fff">';
+      document.getElementById("vw-m").style.display = document.getElementById("vw-p").style.display = "none";
+      v._cleanup = function() {
+        URL.revokeObjectURL(url);
+      };
+      return true;
+    }
+    var fallback = function(msg) {
+      var u = URL.createObjectURL(blob);
+      body.innerHTML = '<div style="background:#fff;border-radius:14px;padding:20px;text-align:center;color:#0f172a"><p style="margin:0 0 12px">' + _escHtml(msg) + '</p><a href="' + u + '" download="' + _escHtml((name || "document") + (/\.pdf$/i.test(name || "") ? "" : ".pdf")) + '" style="display:inline-block;min-height:48px;line-height:48px;padding:0 22px;border-radius:12px;background:#4f46e5;color:#fff;font-weight:700;text-decoration:none">Ouvrir avec une autre application</a></div>';
+      v._cleanup = function() {
+        URL.revokeObjectURL(u);
+      };
+    };
+    body.innerHTML = '<p style="color:#e2e8f0;text-align:center;padding:30px 10px">⏳ Ouverture…</p>';
+    try {
+      var lib = yield _loadPdfJs();
+      var doc = yield lib.getDocument({ data: new Uint8Array(rec.buf.slice(0)) }).promise;
+      var n = doc.numPages, zoom = 1, wrappers = [], rendered = {}, io = null, gone = false;
+      v._cleanup = function() {
+        gone = true;
+        if (io) io.disconnect();
+        try {
+          doc.destroy();
+        } catch (e) {
+        }
+      };
+      var dpr = Math.min(window.devicePixelRatio || 1, 2);
+      var renderPage = function(i) {
+        return __async(this, null, function* () {
+          if (rendered[i] || gone) return;
+          rendered[i] = 1;
+          try {
+            var page = yield doc.getPage(i), vp1 = page.getViewport({ scale: 1 });
+            var W = Math.max(200, (body.clientWidth - 12) * zoom), sc = W / vp1.width, vp = page.getViewport({ scale: sc * dpr });
+            var cv = document.createElement("canvas");
+            cv.width = Math.floor(vp.width);
+            cv.height = Math.floor(vp.height);
+            cv.style.cssText = "display:block;width:" + Math.floor(vp.width / dpr) + "px;height:" + Math.floor(vp.height / dpr) + "px;background:#fff";
+            try {
+              yield page.render({ canvas: cv, viewport: vp }).promise;
+            } catch (e1) {
+              yield page.render({ canvasContext: cv.getContext("2d"), viewport: vp }).promise;
+            }
+            var w = wrappers[i - 1];
+            if (gone || !w) return;
+            w.style.width = Math.floor(vp.width / dpr) + "px";
+            w.style.height = Math.floor(vp.height / dpr) + "px";
+            w.innerHTML = "";
+            w.appendChild(cv);
+          } catch (e) {
+            rendered[i] = 0;
+          }
+        });
+      };
+      var layout = function() {
+        return __async(this, null, function* () {
+          if (io) io.disconnect();
+          rendered = {};
+          wrappers = [];
+          body.innerHTML = "";
+          var first = yield doc.getPage(1), vp0 = first.getViewport({ scale: 1 });
+          var W = Math.max(200, (body.clientWidth - 12) * zoom), H = Math.round(W * vp0.height / vp0.width);
+          for (var i = 1; i <= n; i++) {
+            var w = document.createElement("div");
+            w.setAttribute("data-p", i);
+            w.style.cssText = "margin:0 auto 10px;background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.35);width:" + Math.floor(W) + "px;height:" + H + "px;position:relative;overflow:hidden";
+            w.innerHTML = '<div style="position:absolute;left:0;right:0;top:50%;text-align:center;color:#94a3b8;font-size:.8rem">Page ' + i + "</div>";
+            body.appendChild(w);
+            wrappers.push(w);
+          }
+          if ("IntersectionObserver" in window) {
+            io = new IntersectionObserver(function(es) {
+              es.forEach(function(e) {
+                if (e.isIntersecting) renderPage(+e.target.getAttribute("data-p"));
+              });
+            }, { root: body, rootMargin: "900px 0px" });
+            wrappers.forEach(function(w2) {
+              io.observe(w2);
+            });
+          } else {
+            for (var k = 1; k <= Math.min(n, 30); k++) renderPage(k);
+          }
+          pgEl.textContent = "1/" + n;
+        });
+      };
+      body.onscroll = function() {
+        var top = body.scrollTop + body.clientHeight / 3, cur = 1;
+        for (var i = 0; i < wrappers.length; i++) {
+          if (wrappers[i].offsetTop <= top) cur = i + 1;
+          else break;
+        }
+        pgEl.textContent = cur + "/" + n;
+      };
+      document.getElementById("vw-m").onclick = function() {
+        zoom = Math.max(0.6, zoom - 0.25);
+        layout();
+      };
+      document.getElementById("vw-p").onclick = function() {
+        zoom = Math.min(3, zoom + 0.25);
+        layout();
+      };
+      yield layout();
+    } catch (e) {
+      fallback("La visionneuse ne peut pas démarrer ici (" + (e && e.message || e) + "). Tu peux ouvrir le document avec une autre application du téléphone.");
+    }
+    return true;
+  });
+}
+function _offToggle(btn, name, link) {
+  return __async(this, null, function* () {
+    var id = _fileIdOf(link);
+    if (!id) {
+      showToast("Ce document ne peut pas être enregistré");
+      return;
+    }
+    if (_off.ids[id]) {
+      yield _offDelete(id);
+      showToast("🗑 Retiré du mode hors ligne");
+      _offRefresh();
+      return;
+    }
+    btn.disabled = true;
+    btn.innerHTML = '<span class="ic">⏳</span>En cours…';
+    try {
+      var cls = (CLASSES.find(function(c) {
+        return c.id === currentClass;
+      }) || {}).name || "";
+      yield _offSave(id, name, cls);
+      showToast("📥 Enregistré : lisible sans Internet");
+      _offPrepareLibs();
+    } catch (e) {
+      showToast("⚠️ " + (e && e.message || e));
+    }
+    btn.disabled = false;
+    _offRefresh();
+  });
+}
+function _offRefresh() {
+  Array.prototype.forEach.call(document.querySelectorAll("[data-off]"), function(b) {
+    var on = !!_off.ids[b.getAttribute("data-off")];
+    b.innerHTML = '<span class="ic">' + (on ? "✅" : "📥") + "</span>" + (on ? "Enregistré" : "Hors ligne");
+  });
+  _renderOfflineCard();
+  _offRender();
+}
+function _renderOfflineCard() {
+  var box = document.getElementById("nx-offline-card");
+  if (!box) return;
+  var n = _offCount();
+  box.innerHTML = '<div style="margin:12px 16px;background:#fff;border:1.5px solid #bbf7d0;border-radius:16px;padding:14px;display:flex;align-items:center;gap:12px"><div style="font-size:1.8rem">📥</div><div style="flex:1;font-size:.85rem;color:#334155;line-height:1.4"><b style="display:block;color:#14532d;font-size:.95rem">' + (n ? n + " document" + (n > 1 ? "s" : "") + " hors ligne" : "Lire sans Internet") + "</b>" + (n ? _offFmt(_offBytes()) + " sur ce téléphone" : "Télécharge les cours de ta classe avec le Wi-Fi, lis-les ensuite sans forfait.") + '</div><button type="button" onclick="_showOfflineManager()" style="min-height:44px;padding:0 14px;border:0;border-radius:12px;background:#16a34a;color:#fff;font-weight:700;cursor:pointer">' + (n ? "Gérer" : "Choisir") + "</button></div>";
+}
+function _offClassFiles(cls) {
+  var out = [], seen = {};
+  (cls.subjects || ["info"]).forEach(function(sid) {
+    _allFilesOf(cls.id, sid).forEach(function(f) {
+      var id = _fileIdOf(f.link);
+      if (id && !seen[id]) {
+        seen[id] = 1;
+        out.push({ id, name: f.name, size: _offParseSize(f.size) });
+      }
+    });
+  });
+  return out;
+}
+function _showOfflineManager() {
+  _aiModal("📥 Mode hors ligne", '<div id="off-body"></div>');
+  _offRender();
+}
+function _offRender() {
+  var box = document.getElementById("off-body");
+  if (!box) return;
+  var est = "";
+  var html = '<p style="font-size:.84rem;color:#475569;line-height:1.5;margin:0 0 12px">Enregistre les documents d’une classe <b>une seule fois</b> (de préférence avec le Wi-Fi). Ensuite tu les ouvres sans Internet et sans forfait. Seuls les PDF et les images sont lisibles hors ligne.</p>';
+  if (_off.running) {
+    html += '<div style="background:#ecfdf5;border:1.5px solid #86efac;border-radius:12px;padding:12px;margin-bottom:12px"><div style="font-size:.85rem;font-weight:700;color:#14532d">⏳ ' + _escHtml(_off.status) + '</div><div style="height:8px;background:#bbf7d0;border-radius:4px;margin:8px 0;overflow:hidden"><div style="height:100%;width:' + (_off.pct || 0) + '%;background:#16a34a"></div></div><button type="button" onclick="_off.stop=true" style="min-height:42px;width:100%;border:1.5px solid #86efac;border-radius:10px;background:#fff;color:#14532d;font-weight:700;cursor:pointer">⏹ Arrêter</button></div>';
+  } else if (_off.last) html += '<div style="background:#eef2ff;border-radius:12px;padding:10px 12px;margin-bottom:12px;font-size:.82rem;color:#312e81">' + _off.last + "</div>";
+  html += '<div style="font-size:.8rem;color:#64748b;margin-bottom:6px">Sur ce téléphone : <b>' + _offCount() + "</b> document(s) · <b>" + _offFmt(_offBytes()) + "</b></div>";
+  CLASSES.forEach(function(cls) {
+    var files = _offClassFiles(cls);
+    if (!files.length) return;
+    var saved = files.filter(function(f) {
+      return _off.ids[f.id];
+    }).length, bytes = files.reduce(function(t, f) {
+      return t + (_off.ids[f.id] ? 0 : f.size);
+    }, 0);
+    html += '<div style="display:flex;align-items:center;gap:8px;padding:10px 0;border-top:1px solid #f1f5f9"><div style="flex:1;min-width:0"><b style="font-size:.92rem">' + _escHtml(cls.name) + '</b><div style="font-size:.74rem;color:#64748b">' + files.length + " documents · " + (saved ? "✅ " + saved + " enregistrés" : "aucun enregistré") + (saved < files.length && bytes ? " · ≈ " + _offFmt(bytes) + " à télécharger" : "") + "</div></div>" + (saved < files.length ? '<button type="button" ' + (_off.running ? "disabled" : "") + ` onclick="_offDownloadClass('` + cls.id + `')" style="min-height:42px;padding:0 12px;border:0;border-radius:10px;background:#16a34a;color:#fff;font-weight:700;font-size:.82rem;cursor:pointer;` + (_off.running ? "opacity:.5" : "") + '">📥 Télécharger</button>' : "") + (saved ? '<button type="button" ' + (_off.running ? "disabled" : "") + ` onclick="_offRemoveClass('` + cls.id + `')" aria-label="Supprimer" style="min-width:42px;min-height:42px;border:1.5px solid #fca5a5;border-radius:10px;background:#fff;color:#dc2626;cursor:pointer">🗑</button>` : "") + "</div>";
+  });
+  if (_offCount() && !_off.running) html += '<button type="button" onclick="_offWipe()" style="width:100%;min-height:44px;margin-top:12px;border:1.5px solid #fca5a5;border-radius:12px;background:#fff;color:#dc2626;font-weight:700;cursor:pointer">🗑 Tout supprimer de ce téléphone</button>';
+  box.innerHTML = html;
+}
+function _offDownloadClass(classId) {
+  return __async(this, null, function* () {
+    if (_off.running) return;
+    var cls = CLASSES.find(function(c) {
+      return c.id === classId;
+    });
+    if (!cls) return;
+    var todo = _offClassFiles(cls).filter(function(f) {
+      return !_off.ids[f.id];
+    });
+    if (!todo.length) return;
+    if (navigator.onLine === false) {
+      showToast("Connecte-toi à Internet pour télécharger.");
+      return;
+    }
+    _off.running = true;
+    _off.stop = false;
+    _off.last = "";
+    _off.pct = 0;
+    var ok = 0, incompat = [], failed = [], quota = false;
+    yield _offPrepareLibs();
+    for (var i = 0; i < todo.length && !_off.stop; i++) {
+      _off.status = i + 1 + " / " + todo.length + " — " + todo[i].name;
+      _off.pct = Math.round(i / todo.length * 100);
+      _offRender();
+      try {
+        yield _offSave(todo[i].id, todo[i].name, cls.name);
+        ok++;
+      } catch (e) {
+        var msg = String(e && e.message || e);
+        if (e && /^format:|^taille$/.test(e.code || "")) incompat.push(todo[i].name);
+        else if (/quota|space|stockage|storage/i.test(msg) || e && e.name === "QuotaExceededError") {
+          quota = true;
+          break;
+        } else failed.push(todo[i].name + " (" + msg.slice(0, 50) + ")");
+      }
+    }
+    var stopped = _off.stop;
+    _off.running = false;
+    _off.pct = 100;
+    _off.last = (stopped ? "⏹ Arrêté. " : "✅ Terminé. ") + "<b>" + ok + "</b> enregistré(s)" + (incompat.length ? " · " + incompat.length + " non lisible(s) hors ligne (Word, trop lourd…)" : "") + (failed.length ? " · " + failed.length + " échec(s) (document non public ?)" : "") + (quota ? "<br>⚠️ Espace insuffisant sur le téléphone : supprime des fichiers." : "");
+    _renderOfflineCard();
+    _offRefreshBtnsOnly();
+    _offRender();
+  });
+}
+function _offRefreshBtnsOnly() {
+  Array.prototype.forEach.call(document.querySelectorAll("[data-off]"), function(b) {
+    var on = !!_off.ids[b.getAttribute("data-off")];
+    b.innerHTML = '<span class="ic">' + (on ? "✅" : "📥") + "</span>" + (on ? "Enregistré" : "Hors ligne");
+  });
+}
+function _offRemoveClass(classId) {
+  return __async(this, null, function* () {
+    var cls = CLASSES.find(function(c) {
+      return c.id === classId;
+    });
+    if (!cls) return;
+    if (!confirm("Supprimer de ce téléphone les documents de " + cls.name + " ?")) return;
+    var files = _offClassFiles(cls);
+    for (var i = 0; i < files.length; i++) if (_off.ids[files[i].id]) yield _offDelete(files[i].id);
+    _off.last = "🗑 Documents de " + _escHtml(cls.name) + " supprimés.";
+    _offRefresh();
+  });
+}
+function _offWipe() {
+  return __async(this, null, function* () {
+    if (!confirm("Supprimer TOUS les documents enregistrés sur ce téléphone ?")) return;
+    yield _offClearAll();
+    _off.last = "🗑 Tout a été supprimé.";
+    _offRefresh();
+  });
 }
 function _aiAuto(mode, fileName, encLink) {
   var isCorr = mode === "correction";
@@ -6845,6 +7332,8 @@ function _fileItemHTML(f, idx) {
   const encLk = encodeURIComponent(f.link);
   const fid = _fileIdOf(f.link) || "";
   const shareBtn = `<button type="button" class="dl-btn" onclick="openDocShare(decodeURIComponent('${encAI}'),'${encLk}')" title="Partager"><span class="ic">🔗</span>Partager</button>`;
+  const offOn = !!(fid && _off.ids[fid]);
+  const offBtn = fid ? `<button type="button" class="dl-btn" data-off="${fid}" onclick="_offToggle(this,decodeURIComponent('${encAI}'),'${encLk}')" title="Mode hors ligne"><span class="ic">${offOn ? "✅" : "📥"}</span>${offOn ? "Enregistré" : "Hors ligne"}</button>` : "";
   const aiBtn = _fileListMode === "cours" ? `<button type="button" class="dl-btn dl-btn-ai" onclick="openCourseSummaryAI(decodeURIComponent('${encAI}'),'${encLk}')" title="Résumé IA"><span class="ic">📝</span>Résumé IA</button>
       <button type="button" class="dl-btn dl-btn-ai" onclick="openCourseTutor(decodeURIComponent('${encAI}'),'${encLk}')" title="Tuteur IA"><span class="ic">💬</span>Tuteur IA</button>
       <button type="button" class="dl-btn dl-btn-ai" onclick="openFlashcards(decodeURIComponent('${encAI}'),'${encLk}')" title="Fiches mémoire"><span class="ic">🧠</span>Fiches</button>` : _fileListMode === "eval" ? `<button type="button" class="dl-btn dl-btn-ai" onclick="openExamCorrectionAI(decodeURIComponent('${encAI}'),'${encLk}')" title="Correction IA"><span class="ic">🤖</span>Correction IA</button>
@@ -6866,6 +7355,7 @@ function _fileItemHTML(f, idx) {
       <button type="button" class="dl-btn dl-btn-green" onclick="downloadFile('${enc}')" title="Télécharger"><span class="ic">⬇</span>Télécharger</button>
       ${aiBtn}
       ${shareBtn}
+      ${offBtn}
     </div>
   </div>`;
 }
@@ -6890,6 +7380,12 @@ function openFile(encodedLink) {
   }
   var id = _driveIdFromLink(link);
   _statEvt("open", id || _statHash(link));
+  if (id && _off.ids[id]) {
+    _offOpen(id, arguments[1] ? decodeURIComponent(arguments[1]) : "").then(function(ok) {
+      if (!ok) window.open("https://drive.google.com/file/d/" + id + "/view?usp=sharing", "_blank");
+    });
+    return;
+  }
   if (id) {
     window.open("https://drive.google.com/file/d/" + id + "/view?usp=sharing", "_blank");
   } else {
@@ -6904,6 +7400,17 @@ function downloadFile(encodedLink) {
   }
   var id = _driveIdFromLink(link);
   _statEvt("dl", id || _statHash(link));
+  if (id && _off.ids[id] && navigator.onLine === false) {
+    _offReq("files", "readonly", function(st) {
+      return st.get(id);
+    }).then(function(rec) {
+      if (rec) {
+        _saveBlob(new Blob([rec.buf], { type: rec.mime }), ((_off.meta[id] || {}).name || "document").replace(/\.[A-Za-z0-9]{2,5}$/, "") + (/pdf/.test(rec.mime) ? ".pdf" : ""));
+        showToast("⬇ Copie enregistrée téléchargée");
+      }
+    });
+    return;
+  }
   if (id) {
     window.open("https://drive.google.com/uc?export=download&id=" + id, "_blank");
     showToast("⬇ Téléchargement lancé…");
