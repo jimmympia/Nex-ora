@@ -1927,12 +1927,34 @@ window.addEventListener("click", (e) => {
   }
 }, true);
 let _nxPrompt = null;
+function _nxIsStandalone() {
+  try {
+    return window.matchMedia && (matchMedia("(display-mode: standalone)").matches || matchMedia("(display-mode: fullscreen)").matches) || window.navigator.standalone === true;
+  } catch (e) {
+    return false;
+  }
+}
+function _nxSnoozed() {
+  var t = +(_nxLsGet("nx_install_snooze") || 0);
+  return !!t && Date.now() < t;
+}
+function _nxRefreshInstall() {
+  var c = document.getElementById("nx-install"), f = document.getElementById("nx-foot-install");
+  var done = _nxIsStandalone();
+  if (f) f.style.display = done ? "none" : "inline";
+  if (!c) return;
+  if (done || _nxSnoozed()) {
+    c.classList.remove("show");
+    return;
+  }
+  var go = c.querySelector("button.go");
+  if (go) go.textContent = _nxPrompt ? "Installer" : "Comment ?";
+  c.classList.add("show");
+}
 window.addEventListener("beforeinstallprompt", (e) => {
   e.preventDefault();
   _nxPrompt = e;
-  if (_nxLsGet("nx_install_dismissed")) return;
-  const c = document.getElementById("nx-install");
-  if (c) c.classList.add("show");
+  _nxRefreshInstall();
 });
 window.addEventListener("appinstalled", () => {
   _nxPrompt = null;
@@ -1941,21 +1963,39 @@ window.addEventListener("appinstalled", () => {
   showToast("✅ Application installée");
 });
 function nxInstall() {
-  if (!_nxPrompt) {
-    showToast("Dans Chrome : menu ⋮ → « Ajouter à l'écran d'accueil ».");
+  if (_nxPrompt) {
+    _nxPrompt.prompt();
+    _nxPrompt.userChoice.finally(() => {
+      _nxPrompt = null;
+      _nxRefreshInstall();
+    });
     return;
   }
-  _nxPrompt.prompt();
-  _nxPrompt.userChoice.finally(() => {
-    _nxPrompt = null;
-    const c = document.getElementById("nx-install");
-    if (c) c.classList.remove("show");
-  });
+  _nxInstallHelp();
 }
 function nxInstallDismiss() {
-  _nxLsSet("nx_install_dismissed", "1");
+  _nxLsSet("nx_install_snooze", String(Date.now() + 3 * 864e5));
   const c = document.getElementById("nx-install");
   if (c) c.classList.remove("show");
+}
+function _nxInstallHelp() {
+  var ua = navigator.userAgent || "";
+  var ios = /iPad|iPhone|iPod/.test(ua) || navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
+  var inApp = /FBAN|FBAV|Instagram|Line\/|MicroMessenger|TikTok|; wv\)/i.test(ua);
+  var steps;
+  if (inApp) steps = ["Tu es dans le navigateur d’une autre application (Facebook, WhatsApp…).", "Touche le menu <b>⋮</b> (ou <b>…</b>) en haut ou en bas de l’écran.", "Choisis <b>« Ouvrir dans le navigateur »</b> ou <b>« Ouvrir avec Chrome »</b>.", "Une fois dans Chrome, touche « Installer » sur la page d’accueil."];
+  else if (ios) steps = ["Ouvre NEXORA avec <b>Safari</b> (l’installation ne marche pas avec les autres navigateurs sur iPhone).", "Touche le bouton <b>Partager ⬆️</b> (un carré avec une flèche vers le haut).", "Fais défiler et choisis <b>« Sur l’écran d’accueil »</b>.", "Touche <b>« Ajouter »</b>."];
+  else if (/SamsungBrowser/i.test(ua)) steps = ["Touche le menu <b>☰</b> (en bas à droite).", "Choisis <b>« Ajouter la page à »</b>, puis <b>« Écran d’accueil »</b>.", "Valide avec <b>« Ajouter »</b>."];
+  else if (/Firefox/i.test(ua)) steps = ["Touche le menu <b>⋮</b> (en haut à droite).", "Choisis <b>« Installer »</b> (ou « Ajouter à l’écran d’accueil »).", "Valide."];
+  else if (/UCBrowser/i.test(ua)) steps = ["Touche le menu <b>☰</b> (en bas).", "Choisis <b>« Outils »</b>, puis <b>« Ajouter un raccourci »</b> (ou « Ajouter à l’écran d’accueil »).", "Valide."];
+  else if (/OPR|Opera/i.test(ua)) steps = ["Touche le menu <b>⋮</b>.", "Choisis <b>« Écran d’accueil »</b> (ou « Ajouter à »).", "Valide."];
+  else steps = ["Touche le menu <b>⋮</b> (en haut à droite de Chrome).", "Choisis <b>« Installer l’application »</b> (ou <b>« Ajouter à l’écran d’accueil »</b>).", "Valide avec <b>« Installer »</b>.", "Tu ne vois pas ces choix ? Mets Chrome à jour dans le Play Store, ou ouvre le lien dans Chrome."];
+  _aiModal(
+    "📲 Installer NEXORA",
+    '<ol style="margin:0;padding-left:20px;font-size:.95rem;line-height:1.7">' + steps.map(function(t) {
+      return '<li style="margin-bottom:6px">' + t + "</li>";
+    }).join("") + '</ol><p style="font-size:.8rem;color:#64748b;margin-top:14px;line-height:1.5">Après l’installation, l’icône NEXORA apparaît parmi tes applications : plus besoin de chercher le lien.</p>'
+  );
 }
 if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol) && window.top === window.self) {
   window.addEventListener("load", () => {
@@ -2497,7 +2537,7 @@ button:focus-visible,.dl-btn:focus-visible,.back-btn:focus-visible,.home-btn:foc
 </nav>
 
 <footer class="app-footer">
-  Préparé par <strong>ABANA JIMMY</strong> · v18 déc. 10
+  Préparé par <strong>ABANA JIMMY</strong> · v19 déc. 10 · <a href="#" id="nx-foot-install" onclick="nxInstall();return false" style="color:inherit;font-weight:700;text-decoration:none">📲 Installer</a>
 </footer>
 
 <div class="toast" id="toast"></div>
@@ -3764,6 +3804,7 @@ window.addEventListener("popstate", function() {
 function init() {
   return __async(this, null, function* () {
     window.__nxBooted = true;
+    _nxRefreshInstall();
     yield loadSavedContent();
     renderClassGrid(CLASSES);
     refreshContribBadge();
@@ -6318,6 +6359,61 @@ function _convRun() {
     }).join("") : "") + '<div style="margin-top:8px">Pense à relancer l’indexation de la recherche (Gérer → 🔎) pour les nouveaux PDF.</div>';
   });
 }
+var _AI_LS = "nx_ai_cache_v1";
+function _aiLsAll() {
+  try {
+    return JSON.parse(localStorage.getItem(_AI_LS)) || {};
+  } catch (e) {
+    return {};
+  }
+}
+function _aiCacheKey(mode, lang, id) {
+  return mode + "_" + (lang === "en" ? "en" : "fr") + "_" + String(id).replace(/[^\w-]/g, "");
+}
+function _aiLsSet(key, text) {
+  try {
+    var all = _aiLsAll();
+    all[key] = { t: text, at: Date.now() };
+    var ks = Object.keys(all);
+    if (ks.length > 40) {
+      ks.sort(function(a, b) {
+        return all[a].at - all[b].at;
+      });
+      delete all[ks[0]];
+    }
+    localStorage.setItem(_AI_LS, JSON.stringify(all));
+  } catch (e) {
+  }
+}
+function _aiCacheGet(key) {
+  return __async(this, null, function* () {
+    var all = _aiLsAll();
+    if (all[key] && all[key].t) return all[key].t;
+    try {
+      var d = yield _nxGetDoc("ai_" + key);
+      if (d.exists && d.data().payload) {
+        var t = JSON.parse(d.data().payload).t;
+        if (t) {
+          _aiLsSet(key, t);
+          return t;
+        }
+      }
+    } catch (e) {
+    }
+    return "";
+  });
+}
+function _aiCacheSet(key, text) {
+  _aiLsSet(key, text);
+  try {
+    if (typeof db !== "undefined" && db) {
+      var pr = db.collection("infoclasse").doc("ai_" + key).set({ payload: JSON.stringify({ t: text }) });
+      if (pr && pr.catch) pr.catch(function() {
+      });
+    }
+  } catch (e) {
+  }
+}
 function _aiAuto(mode, fileName, encLink) {
   var isCorr = mode === "correction";
   var cls = (typeof CLASSES !== "undefined" && CLASSES.find ? CLASSES.find(function(c) {
@@ -6340,7 +6436,7 @@ function _aiAuto(mode, fileName, encLink) {
   );
   var out = document.getElementById("ai-out");
   var acts = document.getElementById("ai-actions");
-  var run = function() {
+  var run = function(force) {
     return __async(this, null, function* () {
       out.innerHTML = '<p style="color:#64748b">⏳ ' + (isCorr ? "Correction de l’épreuve en cours… (une épreuve longue peut prendre une minute)" : "Résumé du cours en cours…") + "</p>";
       acts.style.display = "none";
@@ -6349,20 +6445,29 @@ function _aiAuto(mode, fileName, encLink) {
       var _tb = document.getElementById("ai-tts");
       if (_tb) _tb.innerHTML = "";
       try {
-        var text = yield nexoraAI({
-          mode,
-          title: fileName || "",
-          className: cls,
-          subject: subj,
-          content: "",
-          studentAnswers: "",
-          autoCorrect: isCorr,
-          lang,
-          fileUrl: link,
-          fileId
-        });
+        var ckey = fileId ? _aiCacheKey(mode, lang, fileId) : "", text = "", cached = false;
+        if (ckey && force !== true) {
+          text = yield _aiCacheGet(ckey);
+          cached = !!text;
+        }
+        if (!text) {
+          text = yield nexoraAI({
+            mode,
+            title: fileName || "",
+            className: cls,
+            subject: subj,
+            content: "",
+            studentAnswers: "",
+            autoCorrect: isCorr,
+            lang,
+            fresh: force === true,
+            fileUrl: link,
+            fileId
+          });
+          if (ckey && text) _aiCacheSet(ckey, String(text).trim());
+        }
         lastText = (text || "").trim();
-        out.innerHTML = lastText ? _mdToHtml(lastText) : "<p>Aucun résultat reçu. Réessaie.</p>";
+        out.innerHTML = lastText ? (cached ? '<p style="font-size:.72rem;color:#94a3b8;margin:0 0 6px">⚡ Réponse déjà préparée (aucun quota consommé)</p>' : "") + _mdToHtml(lastText) : "<p>Aucun résultat reçu. Réessaie.</p>";
         acts.style.display = lastText ? "grid" : "none";
         if (!lastText) acts.style.display = "none";
         var ttsBox = document.getElementById("ai-tts");
@@ -6392,12 +6497,14 @@ function _aiAuto(mode, fileName, encLink) {
         if (nl === lang) return;
         lang = nl;
         drawLang();
-        run();
+        run(false);
       };
     });
   };
   drawLang();
-  document.getElementById("ai-retry").onclick = run;
+  document.getElementById("ai-retry").onclick = function() {
+    run(true);
+  };
   document.getElementById("ai-copy").onclick = function() {
     try {
       navigator.clipboard.writeText(lastText).then(function() {
@@ -6461,7 +6568,7 @@ function openCourseTutor(fileName, encLink) {
     return d;
   };
   addBubble("tutor", '<p style="margin:0">Bonjour 👋 Je suis ton tuteur pour <b>' + _escHtml(_safeFileName(fileName)) + "</b>. Pose-moi une question ou choisis une suggestion.</p>");
-  var ask = function(q) {
+  var ask = function(q, ci) {
     return __async(this, null, function* () {
       q = String(q || "").trim();
       if (!q || busy) return;
@@ -6474,7 +6581,12 @@ function openCourseTutor(fileName, encLink) {
       input.style.height = "auto";
       var typing = addBubble("tutor", '<span style="color:#64748b">⏳ Je relis le cours…</span>', "tu-typing");
       try {
-        var text = yield nexoraAI({ mode: "tutor", question: q, history: history2.slice(-10), title: fileName || "", className: cls, subject: subj, fileUrl: link, fileId });
+        var ckey = !history2.length && ci !== void 0 && fileId ? _aiCacheKey("tutor" + ci, "fr", fileId) : "", text = "";
+        if (ckey) text = yield _aiCacheGet(ckey);
+        if (!text) {
+          text = yield nexoraAI({ mode: "tutor", question: q, history: history2.slice(-10), title: fileName || "", className: cls, subject: subj, fileUrl: link, fileId });
+          if (ckey && text) _aiCacheSet(ckey, String(text).trim());
+        }
         typing.remove();
         text = (text || "").trim();
         var tb = addBubble("tutor", _mdToHtml(text || "Je n’ai pas de réponse. Reformule ta question."));
@@ -6504,7 +6616,8 @@ function openCourseTutor(fileName, encLink) {
   });
   Array.prototype.forEach.call(document.querySelectorAll(".tu-chip"), function(b) {
     b.onclick = function() {
-      ask(chips[+b.getAttribute("data-i")]);
+      var ci = +b.getAttribute("data-i");
+      ask(chips[ci], ci);
     };
   });
 }
