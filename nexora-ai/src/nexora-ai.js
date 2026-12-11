@@ -238,9 +238,46 @@ function driveMessage(code) {
   return 'Google Drive a refusé le téléchargement (' + code.replace('http:', 'code ') + ').';
 }
 
+// ══════════════════════════════════════
+//  APPEL À GEMINI : modèles de secours et message de quota lisible
+// ══════════════════════════════════════
+// Chaque modèle a son propre quota gratuit : si le premier est épuisé (429), on essaie le suivant.
+// MODEL = modèle principal · MODEL_FALLBACKS = modèles de secours séparés par des virgules.
+function modelChain(env) {
+  const list = [env.MODEL || 'gemini-3.6-flash'].concat(String(env.MODEL_FALLBACKS || '').split(',').map((m) => m.trim()).filter(Boolean));
+  return list.filter((m, i) => list.indexOf(m) === i);
+}
+async function callGemini(env, key, body) {
+  const chain = modelChain(env);
+  let last = null;
+  for (let i = 0; i < chain.length; i++) {
+    const model = chain[i];
+    let res, data = {};
+    try {
+      res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body),
+      });
+      try { data = await res.json(); } catch (e) { data = {}; }
+    } catch (e) { last = { ok: false, status: 0, data: { error: { message: 'réseau' } }, model }; continue; }
+    if (res.ok) return { ok: true, status: res.status, data, model };
+    last = { ok: false, status: res.status, data, model };
+    const quota = res.status === 429 || res.status === 503 || /quota|exhausted|overloaded|unavailable/i.test((data.error && data.error.message) || '');
+    const missing = res.status === 404 && i > 0;       // modèle de secours mal écrit : on passe au suivant
+    if (!quota && !missing) break;                       // autre erreur (clé, requête) : inutile d'essayer un autre modèle
+  }
+  return last || { ok: false, status: 0, data: { error: { message: 'aucun modèle configuré' } }, model: '' };
+}
+function geminiError(r) {
+  const msg = (r.data && r.data.error && r.data.error.message) || String(r.status);
+  if (r.status === 429 || /quota|exhausted/i.test(msg)) return '⏳ Le quota gratuit de l’IA est épuisé pour aujourd’hui. Il se renouvelle chaque jour vers 8 h–9 h (heure du Cameroun). Réessaie plus tard.';
+  if (r.status === 503 || /overloaded|unavailable/i.test(msg)) return 'Le service de l’IA est surchargé. Réessaie dans une minute.';
+  return 'Erreur du service IA : ' + msg.slice(0, 200);
+}
+
 // ── Cache mémoire du PDF (évite de retélécharger le cours à chaque question du tuteur) ──
 const PDF_CACHE = new Map();
 const CARDS_CACHE = new Map();
+const RESULT_CACHE = new Map();   // résumés et corrections déjà générés (12 h)
 async function getFileCached(id, env) {
   const hit = PDF_CACHE.get(id);
   if (hit && Date.now() - hit.t < 15 * 60 * 1000) return { buf: hit.buf };
@@ -386,13 +423,9 @@ async function handle(request, env) {
     if (mode === 'ping') {
       const ipp = request.headers.get('CF-Connecting-IP') || 'inconnu';
       if (rateLimited('ping:' + ipp, 15)) return json(env, { error: 'Trop de tests. Réessaie dans quelques minutes.' }, 429, request);
-      const pr = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': KEY },
-        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Réponds uniquement par le mot : OK' }] }], generationConfig: { maxOutputTokens: 30 } }),
-      });
-      const pd = await pr.json();
-      if (!pr.ok) return json(env, { error: 'Gemini a refusé la requête : ' + ((pd.error && pd.error.message) || pr.status) + ' (modèle utilisé : ' + model + ')' }, 502, request);
-      return json(env, { text: 'OK · modèle ' + model }, 200, request);
+      const pr = await callGemini(env, KEY, { contents: [{ role: 'user', parts: [{ text: 'Réponds uniquement par le mot : OK' }] }], generationConfig: { maxOutputTokens: 30 } });
+      if (!pr.ok) return json(env, { error: geminiError(pr) + ' (modèles essayés : ' + modelChain(env).join(', ') + ')' }, pr.status === 429 ? 429 : 502, request);
+      return json(env, { text: 'OK · modèle utilisé : ' + pr.model + (modelChain(env).length > 1 ? ' (secours : ' + modelChain(env).slice(1).join(', ') + ')' : ' · aucun modèle de secours configuré') }, 200, request);
     }
     if (mode === 'probe') {
       const ipq = request.headers.get('CF-Connecting-IP') || 'inconnu';
@@ -449,13 +482,9 @@ async function handle(request, env) {
         ...turns,
         { role: 'user', parts: [{ text: question }] },
       ];
-      const tr = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': KEY },
-        body: JSON.stringify({ systemInstruction: { parts: [{ text: TUTOR_SYSTEM(body) }] }, contents, generationConfig: { maxOutputTokens: 1500 } }),
-      });
-      const td = await tr.json();
-      if (!tr.ok) return json(env, { error: (td.error && td.error.message) || 'Erreur du service IA' }, 502, request);
+      const trr = await callGemini(env, KEY, { systemInstruction: { parts: [{ text: TUTOR_SYSTEM(body) }] }, contents, generationConfig: { maxOutputTokens: 1500 } });
+      if (!trr.ok) return json(env, { error: geminiError(trr) }, trr.status === 429 ? 429 : 502, request);
+      const td = trr.data;
       const tc = (td.candidates && td.candidates[0]) || {};
       const answer = ((tc.content && tc.content.parts) || []).map((p) => p.text || '').join('').trim();
       if (!answer) return json(env, { error: 'Réponse vide de l’IA. Reformule ta question.' }, 502, request);
@@ -487,6 +516,11 @@ async function handle(request, env) {
       const hit = CARDS_CACHE.get(cardsKey);
       if (hit && Date.now() - hit.t < 30 * 60 * 1000) return json(env, { text: hit.text }, 200, request);
     }
+    const resKey = (['summary', 'correction', 'index'].includes(mode) && id) ? (mode + ':' + (body.lang === 'en' ? 'en' : 'fr') + ':' + id) : '';
+    if (resKey && !body.fresh) {
+      const hit = RESULT_CACHE.get(resKey);
+      if (hit && Date.now() - hit.t < 12 * 3600 * 1000) return json(env, { text: hit.text }, 200, request);
+    }
     const langNote = (body.lang === 'en' && ['summary', 'correction', 'copy', 'cards'].includes(mode)) ? '\n\nLANGUAGE: write your entire answer in clear, simple English.' : '';
     parts.push({ text: PROMPTS[mode](body) + langNote });
 
@@ -494,13 +528,9 @@ async function handle(request, env) {
     const contents = [{ role: 'user', parts }];
     let text = '';
     for (let round = 0; round < 4; round++) {
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': KEY },
-        body: JSON.stringify({ contents, generationConfig: JSON_MODES.includes(mode) ? { maxOutputTokens: 4096, responseMimeType: 'application/json' } : { maxOutputTokens: 16384 } }),
-      });
-      const data = await res.json();
-      if (!res.ok) return json(env, { error: (data.error && data.error.message) || 'Erreur du service IA' }, 502, request);
+      const gr = await callGemini(env, KEY, { contents, generationConfig: JSON_MODES.includes(mode) ? { maxOutputTokens: 4096, responseMimeType: 'application/json' } : { maxOutputTokens: 16384 } });
+      if (!gr.ok) return json(env, { error: geminiError(gr) }, gr.status === 429 ? 429 : 502, request);
+      const data = gr.data;
       const cand = (data.candidates && data.candidates[0]) || {};
       const chunk = ((cand.content && cand.content.parts) || []).map((p) => p.text || '').join('');
       text += chunk;
@@ -515,6 +545,7 @@ async function handle(request, env) {
       if (cardsKey) { if (CARDS_CACHE.size >= 40) CARDS_CACHE.delete(CARDS_CACHE.keys().next().value); CARDS_CACHE.set(cardsKey, { text, t: Date.now() }); }
     }
     if (!text) return json(env, { error: 'Réponse vide de l’IA. Réessaie.' }, 502, request);
+    if (resKey) { if (RESULT_CACHE.size >= 80) RESULT_CACHE.delete(RESULT_CACHE.keys().next().value); RESULT_CACHE.set(resKey, { text, t: Date.now() }); }
     return json(env, { text }, 200, request);
       }
 }
