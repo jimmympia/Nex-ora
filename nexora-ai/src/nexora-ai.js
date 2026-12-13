@@ -290,6 +290,9 @@ async function serveFile(request, env, fid) {
 }
 
 // ── Cache mémoire du PDF (évite de retélécharger le cours à chaque question du tuteur) ──
+// Fonctions disponibles : l'application vérifie cette liste pour signaler un serveur pas à jour
+const WORKER_MODES = ['summary', 'correction', 'tutor', 'copy', 'exam', 'index', 'classify', 'cards', 'probe', 'ping', 'file'];
+const WORKER_VERSION = 15;
 const PDF_CACHE = new Map();
 const CARDS_CACHE = new Map();
 const RESULT_CACHE = new Map();   // résumés et corrections déjà générés (12 h)
@@ -337,9 +340,13 @@ Règles :
 
 const clean = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u001F]+/g, ' ').trim().slice(0, n);
 const PROMPTS = {
-  index: (b) => `Tu analyses un document pédagogique (« ${clean(b.title, 120)} ») pour alimenter le moteur de recherche d'une application scolaire camerounaise (${clean(b.className, 60) || 'collège/lycée'}, ${clean(b.subject, 60) || 'informatique'}).
-Réponds UNIQUEMENT par un objet JSON : {"resume":"2 phrases maximum","mots_cles":["30 à 50 mots-clés ou expressions courtes"]}
-Les mots-clés couvrent : les chapitres, notions, définitions, acronymes, outils, termes anglais usuels, synonymes et formulations qu'un élève taperait pour retrouver ce document. En minuscules, en français.`,
+  index: (b) => `Tu analyses un document pédagogique (« ${clean(b.title, 120)} ») pour une application scolaire camerounaise (${clean(b.className, 60) || 'collège/lycée'}, ${clean(b.subject, 60) || 'informatique'}).
+Réponds UNIQUEMENT par un objet JSON avec ces 4 clés :
+{"resume":"2 phrases maximum",
+ "mots_cles":["30 à 50 mots-clés ou expressions courtes : chapitres, notions, définitions, acronymes, outils, termes anglais usuels, synonymes, formulations qu'un élève taperait pour retrouver ce document ; en minuscules"],
+ "fiche":"fiche de révision pour un élève, en Markdown, 250 à 400 mots : « ## L'essentiel » (4 à 5 lignes), « ## Notions et définitions à retenir » (liste à puces), « ## Ce qu'il faut savoir faire » (liste à puces). Langage simple, fidèle au document.",
+ "cartes":[{"q":"question courte","a":"réponse courte (25 mots maximum)"}]}
+Pour « cartes » : 10 fiches mémoire, une notion par fiche, questions variées (définition, différence, exemple, étapes), sans doublon.`,
   classify: (b) => {
     let cat = '{}';
     try { cat = JSON.stringify(b.catalog || {}).slice(0, 5000); } catch (e) {}
@@ -416,7 +423,7 @@ export default {
     if (request.method === 'GET') {
       const gf = new URL(request.url).searchParams.get('file');
       if (gf) { try { return await serveFile(request, env, gf); } catch (e) { return json(env, { error: 'Erreur du serveur : ' + ((e && e.message) || e) }, 500, request); } }
-      return json(env, { status: 'ok', cleGemini: !!env.GEMINI_API_KEY, modele: env.MODEL || 'gemini-3.6-flash' }, 200, request);
+      return json(env, { status: 'ok', version: WORKER_VERSION, modes: WORKER_MODES, cleGemini: !!env.GEMINI_API_KEY, modele: env.MODEL || 'gemini-3.6-flash', secours: String(env.MODEL_FALLBACKS || '') }, 200, request);
     }
     if (request.method !== 'POST') return json(env, { error: 'Méthode non autorisée' }, 405, request);
     try {
