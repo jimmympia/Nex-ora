@@ -4,6 +4,59 @@
 <script>
 (function() {
   window.__nxErrors = [];
+  window.__nxRepair = function() {
+    var done = function() {
+      try {
+        location.reload();
+      } catch (e) {
+      }
+    };
+    var clearCaches = function() {
+      if (!window.caches) return Promise.resolve();
+      return caches.keys().then(function(ks) {
+        return Promise.all(ks.filter(function(k) {
+          return k.indexOf("nx-lib") !== 0;
+        }).map(function(k) {
+          return caches.delete(k);
+        }));
+      });
+    };
+    try {
+      var p = navigator.serviceWorker && navigator.serviceWorker.getRegistrations ? navigator.serviceWorker.getRegistrations().then(function(rs) {
+        return Promise.all(rs.map(function(r) {
+          return r.unregister();
+        }));
+      }) : Promise.resolve();
+      p.then(clearCaches).then(done, done);
+    } catch (e) {
+      done();
+    }
+  };
+  var barShown = false;
+  function bar(msg) {
+    if (barShown || !document.body) return;
+    barShown = true;
+    var b = document.createElement("div");
+    b.style.cssText = "position:fixed;left:8px;right:8px;bottom:80px;z-index:9500;background:#7f1d1d;color:#fff;border-radius:14px;padding:12px 14px;font:13px/1.45 Arial,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.35)";
+    b.innerHTML = '⚠️ Une erreur est survenue : <b></b><div style="display:flex;gap:8px;margin-top:8px"><button style="flex:1;min-height:40px;border:0;border-radius:10px;background:#fff;color:#7f1d1d;font-weight:bold">🧹 Réparer</button><button style="min-height:40px;padding:0 14px;border:1px solid rgba(255,255,255,.5);border-radius:10px;background:transparent;color:#fff">Fermer</button></div>';
+    b.getElementsByTagName("b")[0].appendChild(document.createTextNode(String(msg).slice(0, 140)));
+    var bt = b.getElementsByTagName("button");
+    bt[0].onclick = function() {
+      window.__nxRepair();
+    };
+    bt[1].onclick = function() {
+      b.parentNode.removeChild(b);
+    };
+    document.body.appendChild(b);
+    setTimeout(function() {
+      if (b.parentNode) b.parentNode.removeChild(b);
+    }, 2e4);
+  }
+  window.addEventListener("error", function(e) {
+    if (!window.__nxBooted || !e || !e.message || /^Script error/i.test(e.message) || /ResizeObserver/i.test(e.message)) return;
+    if (e.filename && String(e.filename).split("#")[0] !== String(location.href).split("#")[0]) return;
+    bar(e.message);
+  });
   function log(m, w) {
     try {
       window.__nxErrors.push((m || "erreur") + (w ? " @" + w : ""));
@@ -86,7 +139,7 @@
       var d = document.createElement("div");
       d.id = "nx-compat";
       d.style.cssText = "position:fixed;left:0;top:0;right:0;bottom:0;z-index:99999;background:#fff;color:#0f172a;font-family:Arial,sans-serif;padding:28px 22px;overflow:auto;line-height:1.5";
-      d.innerHTML = '<div style="max-width:460px;margin:0 auto"><div style="font-size:42px">' + (withReload ? "⚠️" : "📵") + '</div><h2 style="margin:10px 0">' + title + '</h2><p style="font-size:15px">' + text + '</p><p style="font-size:14px;background:#eef2ff;border-radius:10px;padding:12px;word-break:break-all">' + location.href.split("#")[0] + '</p><p style="font-size:14px"><b>Que faire ?</b><br>1. Copie ce lien.<br>2. Ouvre <b>Google Chrome</b> ou <b>Firefox</b> (à jour).<br>3. Colle le lien dans la barre d’adresse.</p>' + (withReload ? '<button onclick="location.reload()" style="min-height:48px;padding:0 22px;border:0;border-radius:12px;background:#4f46e5;color:#fff;font-size:16px;font-weight:bold">↻ Réessayer</button>' : "") + '<p style="font-size:12px;color:#64748b;margin-top:18px">Détails techniques : ' + (window.__nxErrors.slice(0, 3).join(" | ") || missing.join(", ") || "aucun") + "</p></div>";
+      d.innerHTML = '<div style="max-width:460px;margin:0 auto"><div style="font-size:42px">' + (withReload ? "⚠️" : "📵") + '</div><h2 style="margin:10px 0">' + title + '</h2><p style="font-size:15px">' + text + '</p><p style="font-size:14px;background:#eef2ff;border-radius:10px;padding:12px;word-break:break-all">' + location.href.split("#")[0] + '</p><p style="font-size:14px"><b>Que faire ?</b><br>1. Copie ce lien.<br>2. Ouvre <b>Google Chrome</b> ou <b>Firefox</b> (à jour).<br>3. Colle le lien dans la barre d’adresse.</p>' + (withReload ? '<button onclick="location.reload()" style="min-height:48px;padding:0 22px;border:0;border-radius:12px;background:#4f46e5;color:#fff;font-size:16px;font-weight:bold;margin-right:8px">↻ Réessayer</button><button onclick="__nxRepair()" style="min-height:48px;padding:0 22px;border:1.5px solid #4f46e5;border-radius:12px;background:#fff;color:#4f46e5;font-size:16px;font-weight:bold">🧹 Réparer</button>' : "") + '<p style="font-size:12px;color:#64748b;margin-top:18px">Détails techniques : ' + (window.__nxErrors.slice(0, 3).join(" | ") || missing.join(", ") || "aucun") + "</p></div>";
       document.body.appendChild(d);
     }
     if (document.body) show();
@@ -129,7 +182,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="theme-color" content="#6366f1">
 <meta name="mobile-web-app-capable" content="true">
-<meta name="apple-mobile-web-app-capable" content="true">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="NEXORA">
 <meta name="theme-color" content="#4f46e5">
@@ -1921,6 +1975,14 @@ window.addEventListener("click", (e) => {
   if (_nxOnline()) return;
   const a = e.target.closest && e.target.closest('.file-item a[href^="http"], .file-item .dl-btn, a.dl-btn[href^="http"]');
   if (a) {
+    const oc = a.getAttribute && a.getAttribute("onclick") || "";
+    const mm = oc.match(/(?:openFile|downloadFile)\('([^']*)'/);
+    if (!mm && a.tagName !== "A") return;
+    try {
+      const fid = _fileIdOf(decodeURIComponent(mm ? mm[1] : ""));
+      if (fid && typeof _off !== "undefined" && _off.ids[fid]) return;
+    } catch (x) {
+    }
     e.preventDefault();
     e.stopImmediatePropagation();
     showToast("📡 Hors ligne : ce fichier est sur Google Drive. Reconnecte-toi pour l'ouvrir.");
@@ -2632,6 +2694,12 @@ html[data-theme="dark"] #nx-bar.off{background:rgba(245,158,11,.16)!important;co
 html[data-theme="dark"] #nx-bar.upd{background:rgba(129,140,248,.18)!important;color:#c7d2fe!important;border-bottom-color:rgba(129,140,248,.4)!important}
 #nx-bar button{background:var(--g-grad)!important}
 #nx-install button.go{background:var(--g-grad)!important}
+
+/* iPhone / iPad : pas de zoom automatique dans les champs, texte non gonflé, encoche respectée en mode application */
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+@media (max-width:900px){input,select,textarea{font-size:16px!important}}
+@media (display-mode:standalone){header{height:auto!important;min-height:62px;padding-top:calc(12px + env(safe-area-inset-top,0px))!important}}
+header,.bottom-nav,#nexora-ai-modal>div{-webkit-backdrop-filter:blur(12px)}
 </style>
 </head>
 <body>
@@ -2911,7 +2979,7 @@ html[data-theme="dark"] #nx-bar.upd{background:rgba(129,140,248,.18)!important;c
 </nav>
 
 <footer class="app-footer">
-  Préparé par <strong>ABANA JIMMY</strong> · v21 déc. 11 · <a href="#" id="nx-foot-install" onclick="nxInstall();return false" style="color:inherit;font-weight:700;text-decoration:none">📲 Installer</a>
+  Préparé par <strong>ABANA JIMMY</strong> · v22 déc. 12 · <a href="#" id="nx-foot-install" onclick="nxInstall();return false" style="color:inherit;font-weight:700;text-decoration:none">📲 Installer</a>
 </footer>
 
 <div class="toast" id="toast"></div>
@@ -4167,20 +4235,51 @@ window.addEventListener("popstate", function() {
   }
   _doBack();
 });
+function _nxLog(step, e) {
+  try {
+    window.__nxErrors = window.__nxErrors || [];
+    window.__nxErrors.push(step + " : " + String(e && e.message || e));
+    if (window.__nxErrors.length > 12) window.__nxErrors.shift();
+  } catch (x) {
+  }
+  try {
+    console.warn("NEXORA ·", step, e);
+  } catch (x) {
+  }
+}
 function init() {
   return __async(this, null, function* () {
     window.__nxBooted = true;
-    _nxRefreshInstall();
-    yield loadSavedContent();
-    renderClassGrid(CLASSES);
-    refreshContribBadge();
-    _cfInitBatch();
-    loadSearchIndex();
-    _offLoadMeta().then(function() {
-      if (_offCount() && navigator.onLine !== false) _offPrepareLibs();
+    var step = function(name, fn) {
+      try {
+        var r = fn();
+        if (r && typeof r.then === "function") return r.catch(function(e) {
+          _nxLog(name, e);
+        });
+        return r;
+      } catch (e) {
+        _nxLog(name, e);
+      }
+    };
+    yield step("contenu", loadSavedContent);
+    try {
+      renderClassGrid(CLASSES);
+    } catch (e) {
+      _nxLog("classes", e);
+      var g = document.getElementById("class-grid") || document.querySelector("#screen-home");
+      if (g) g.insertAdjacentHTML("beforeend", '<div style="margin:20px;padding:16px;border-radius:14px;background:#fef2f2;color:#991b1b;font-size:.9rem">⚠️ Les classes n’ont pas pu s’afficher (' + _escHtml(e && e.message || e) + '). <button onclick="__nxRepair()" style="margin-top:8px;display:block;min-height:44px;padding:0 16px;border:0;border-radius:10px;background:#4f46e5;color:#fff;font-weight:700">🧹 Réparer l’application</button></div>');
+    }
+    step("installation", _nxRefreshInstall);
+    step("contributions", refreshContribBadge);
+    step("formulaire", _cfInitBatch);
+    step("recherche", loadSearchIndex);
+    step("hors ligne", function() {
+      return _offLoadMeta().then(function() {
+        if (_offCount() && navigator.onLine !== false) _offPrepareLibs();
+      });
     });
-    _renderReviewCard();
-    _handleDeepLink();
+    step("révision", _renderReviewCard);
+    step("lien direct", _handleDeepLink);
   });
 }
 function loadSavedContent() {
@@ -4881,7 +4980,10 @@ function submitStudentSuggestion() {
       if (typeof db !== "undefined" && db.collection) {
         yield db.collection("infoclasse").doc("suggestions").set({ payload: JSON.stringify(list) });
       } else {
-        localStorage.setItem("nexora_suggestions", JSON.stringify(list));
+        try {
+          localStorage.setItem("nexora_suggestions", JSON.stringify(list));
+        } catch (e) {
+        }
       }
       showToast("✅ Merci ! Ta suggestion a été envoyée.");
       var m = document.getElementById("student-suggest-modal");
@@ -4938,8 +5040,23 @@ function _nexoraAIUrl() {
   if (u && !/^https?:\/\//i.test(u) && !/TON_SOUS_DOMAINE/.test(u)) u = "https://" + u;
   return /^https:\/\//i.test(u) && !/TON_SOUS_DOMAINE/.test(u) ? u : NEXORA_AI_FALLBACK;
 }
+var _wModes = null;
+function _workerModes() {
+  if (_wModes) return _wModes;
+  _wModes = fetch(_nexoraAIUrl()).then(function(r) {
+    return r.json();
+  }).then(function(j) {
+    return j && j.modes || ["summary", "correction", "tutor", "copy", "exam"];
+  }).catch(function() {
+    _wModes = null;
+    return null;
+  });
+  return _wModes;
+}
 function nexoraAI(payload) {
   return __async(this, null, function* () {
+    var wm = yield _workerModes();
+    if (wm && payload && payload.mode && wm.indexOf(payload.mode) === -1) throw new Error("Le serveur IA n’est pas à jour : cette fonction demande la dernière version de nexora-ai.js (à déployer dans Cloudflare par l’enseignant).");
     var res;
     try {
       res = yield fetch(_nexoraAIUrl(), {
@@ -6048,7 +6165,7 @@ function handleSearch(query) {
     return;
   }
   el.innerHTML = results.map(function(r) {
-    var enc = encodeURIComponent(r.file.link), encN = encodeURIComponent(r.file.name);
+    var enc = _encArg(r.file.link), encN = _encArg(r.file.name);
     return '<div class="file-item" data-fid="' + _fileIdOf(r.file.link) + `"><div class="file-icon pdf">📄</div><div class="file-info" onclick="openFile('` + enc + "','" + encN + `')"><h4>` + _escHtml(r.file.name) + "</h4><p>" + _escHtml(r.cls.name + " · " + r.type + " · " + (r.file.size || "")) + "</p>" + (r.snippet ? '<p style="color:#4338ca;margin-top:4px">🔎 Trouvé dans le contenu : ' + _escHtml(String(r.snippet).slice(0, 140)) + "</p>" : "") + `</div><div class="file-actions"><button type="button" class="dl-btn" onclick="openFile('` + enc + "','" + encN + `')" title="Ouvrir"><span class="ic">↗</span>Ouvrir</button><button type="button" class="dl-btn dl-btn-green" onclick="downloadFile('` + enc + `')" title="Télécharger"><span class="ic">⬇</span>Télécharger</button></div></div>`;
   }).join("");
 }
@@ -6072,7 +6189,7 @@ function _showAdminIndexer() {
   var all = _idxFiles(), done = all.filter(function(f) {
     return window._searchIdx[f.id];
   }).length;
-  panel.innerHTML = '<button type="button" onclick="_idx.stop=true;_showAdminPanel()" style="min-height:44px;border:0;background:none;color:#4338ca;font-weight:700;cursor:pointer;padding:0 4px">← Retour</button><h2 style="font-family:Syne,sans-serif;font-size:1.2rem;font-weight:800;margin:4px 0 8px">🔎 Recherche dans le contenu</h2><p style="font-size:.85rem;color:#475569;line-height:1.5">L’IA lit chaque document une seule fois et mémorise ses mots-clés. Ensuite, les élèves retrouvent un cours en tapant une notion (« mémoire vive », « boucle pour »…), même si ce mot n’est pas dans le titre.</p><div style="background:#eef2ff;border-radius:12px;padding:14px;margin:14px 0"><div style="font-size:.85rem" id="idx-count"><b>' + done + "</b> / " + all.length + ' documents indexés</div><div style="height:8px;background:#dbe0ff;border-radius:4px;margin-top:8px;overflow:hidden"><div id="idx-bar" style="height:100%;width:' + (all.length ? Math.round(done / all.length * 100) : 0) + '%;background:#4f46e5;transition:width .3s"></div></div><div id="idx-log" style="font-size:.76rem;color:#64748b;margin-top:8px;min-height:18px"></div></div><button type="button" id="idx-go" style="width:100%;min-height:50px;border:0;border-radius:14px;background:#4f46e5;color:#fff;font-weight:700;font-size:1rem;cursor:pointer">' + (done ? "▶ Reprendre l’indexation" : "▶ Lancer l’indexation") + '</button><button type="button" id="idx-stop" style="width:100%;min-height:46px;margin-top:8px;border:1.5px solid #c7d2fe;border-radius:14px;background:#fff;color:#4338ca;font-weight:700;cursor:pointer;display:none">⏹ Arrêter</button><p style="font-size:.72rem;color:#94a3b8;margin-top:12px;line-height:1.5">Compte environ 5 secondes par document. Tu peux arrêter et reprendre : les documents déjà lus ne sont pas relus. Seuls les nouveaux documents seront à indexer plus tard.</p>';
+  panel.innerHTML = '<button type="button" onclick="_idx.stop=true;_showAdminPanel()" style="min-height:44px;border:0;background:none;color:#4338ca;font-weight:700;cursor:pointer;padding:0 4px">← Retour</button><h2 style="font-family:Syne,sans-serif;font-size:1.2rem;font-weight:800;margin:4px 0 8px">🔎 Recherche dans le contenu</h2><p style="font-size:.85rem;color:#475569;line-height:1.5">L’IA lit chaque document <b>une seule fois</b> et prépare pour tous les élèves : les mots-clés de recherche, un <b>résumé de révision</b> et des <b>fiches mémoire</b>. Ensuite ils les consultent instantanément, sans consommer le quota gratuit de l’IA (limité à quelques requêtes par jour).</p><div style="background:#eef2ff;border-radius:12px;padding:14px;margin:14px 0"><div style="font-size:.85rem" id="idx-count"><b>' + done + "</b> / " + all.length + ' documents indexés</div><div style="height:8px;background:#dbe0ff;border-radius:4px;margin-top:8px;overflow:hidden"><div id="idx-bar" style="height:100%;width:' + (all.length ? Math.round(done / all.length * 100) : 0) + '%;background:#4f46e5;transition:width .3s"></div></div><div id="idx-log" style="font-size:.76rem;color:#64748b;margin-top:8px;min-height:18px"></div></div><button type="button" id="idx-go" style="width:100%;min-height:50px;border:0;border-radius:14px;background:#4f46e5;color:#fff;font-weight:700;font-size:1rem;cursor:pointer">' + (done ? "▶ Reprendre l’indexation" : "▶ Lancer l’indexation") + '</button><button type="button" id="idx-stop" style="width:100%;min-height:46px;margin-top:8px;border:1.5px solid #c7d2fe;border-radius:14px;background:#fff;color:#4338ca;font-weight:700;cursor:pointer;display:none">⏹ Arrêter</button><p style="font-size:.72rem;color:#94a3b8;margin-top:12px;line-height:1.5">Compte environ 5 secondes par document. Tu peux arrêter et reprendre : les documents déjà lus ne sont pas relus. Seuls les nouveaux documents seront à indexer plus tard.</p>';
   document.getElementById("idx-go").onclick = _idxRun;
   document.getElementById("idx-stop").onclick = function() {
     _idx.stop = true;
@@ -6102,6 +6219,8 @@ function _idxRun() {
     var todo = _idxFiles().filter(function(f2) {
       return !window._searchIdx[f2.id];
     });
+    _idx.prepared = 0;
+    _idx.writeErr = "";
     var all = _idxFiles().length, errors = [], sleep = function(ms) {
       return new Promise(function(r) {
         setTimeout(r, ms);
@@ -6116,6 +6235,20 @@ function _idxRun() {
           var text = yield nexoraAI({ mode: "index", title: f.name, className: f.className, subject: f.subject, fileId: f.id, fileUrl: f.link });
           var j = JSON.parse(text);
           window._searchIdx[f.id] = { n: f.name, s: String(j.resume || "").slice(0, 300), k: (Array.isArray(j.mots_cles) ? j.mots_cles : []).join(", ").slice(0, 900) };
+          try {
+            var fiche = String(j.fiche || "").trim(), cartes = (Array.isArray(j.cartes) ? j.cartes : []).filter(function(c) {
+              return c && c.q && c.a;
+            }).slice(0, 15);
+            if (fiche.length > 80) {
+              var ck = _aiCacheKey("summary", "fr", f.id);
+              _aiLsSet(ck, fiche);
+              yield db.collection("infoclasse").doc("ai_" + ck).set({ payload: JSON.stringify({ t: fiche }) });
+              _idx.prepared = (_idx.prepared || 0) + 1;
+            }
+            if (cartes.length >= 4) yield db.collection("infoclasse").doc("cards_" + f.id).set({ payload: JSON.stringify(cartes) });
+          } catch (we) {
+            _idx.writeErr = String(we && we.message || we);
+          }
           ok = true;
         } catch (e) {
           var msg = String(e && e.message || e);
@@ -6141,7 +6274,7 @@ function _idxRun() {
       $("idx-go").textContent = "▶ Reprendre l’indexation";
       $("idx-stop").style.display = "none";
     }
-    if ($("idx-log")) $("idx-log").innerHTML = (_idx.stop ? "⏹ Arrêté. " : "✅ Terminé. ") + (errors.length ? errors.length + " document(s) illisible(s) :<br>" + errors.slice(0, 8).map(_escHtml).join("<br>") : "");
+    if ($("idx-log")) $("idx-log").innerHTML = (_idx.stop ? "⏹ Arrêté. " : "✅ Terminé. ") + (_idx.prepared ? _idx.prepared + " résumé(s) préparé(s). " : "") + (_idx.writeErr ? "<br>⚠️ Enregistrement partagé refusé (règles Firestore) : " + _escHtml(_idx.writeErr) + "<br>" : "") + (errors.length ? errors.length + " document(s) illisible(s) :<br>" + errors.slice(0, 8).map(_escHtml).join("<br>") : "");
   });
 }
 var _cSug = {};
@@ -6490,7 +6623,7 @@ function _diagReport() {
 function _showDiagnostic() {
   var panel = document.getElementById("admin-panel-view");
   _diag = { rows: [], scan: null };
-  panel.innerHTML = '<button type="button" onclick="_showAdminPanel()" style="min-height:44px;border:0;background:none;color:#4338ca;font-weight:700;cursor:pointer;padding:0 4px">← Retour</button><h2 style="font-family:Syne,sans-serif;font-size:1.2rem;font-weight:800;margin:4px 0 6px">🩺 Diagnostic</h2><p style="font-size:.82rem;color:#64748b;line-height:1.5;margin:0 0 12px">Teste chaque maillon de l’application et dit précisément ce qui ne va pas. Copie le rapport pour me l’envoyer en cas de problème.</p><button type="button" id="diag-go" style="width:100%;min-height:50px;border:0;border-radius:14px;background:#4f46e5;color:#fff;font-weight:700;font-size:1rem;cursor:pointer">▶ Lancer le diagnostic</button><div id="diag-rows" style="margin-top:12px"></div><div id="diag-scan"></div><button type="button" id="diag-copy" style="display:none;width:100%;min-height:46px;margin-top:14px;border:1.5px solid #c7d2fe;border-radius:14px;background:#fff;color:#4338ca;font-weight:700;cursor:pointer">📋 Copier le rapport</button>';
+  panel.innerHTML = `<button type="button" onclick="_showAdminPanel()" style="min-height:44px;border:0;background:none;color:#4338ca;font-weight:700;cursor:pointer;padding:0 4px">← Retour</button><h2 style="font-family:Syne,sans-serif;font-size:1.2rem;font-weight:800;margin:4px 0 6px">🩺 Diagnostic</h2><p style="font-size:.82rem;color:#64748b;line-height:1.5;margin:0 0 12px">Teste chaque maillon de l’application et dit précisément ce qui ne va pas. Copie le rapport pour me l’envoyer en cas de problème.</p><button type="button" onclick="if(confirm('Réparer : vider le cache de l\\u2019application et recharger ? (Les documents enregistrés hors ligne sont conservés.)'))__nxRepair()" style="width:100%;min-height:46px;margin-bottom:8px;border:1.5px solid #fca5a5;border-radius:14px;background:#fff;color:#dc2626;font-weight:700;cursor:pointer">🧹 Réparer l’application (vider le cache)</button><button type="button" id="diag-go" style="width:100%;min-height:50px;border:0;border-radius:14px;background:#4f46e5;color:#fff;font-weight:700;font-size:1rem;cursor:pointer">▶ Lancer le diagnostic</button><div id="diag-rows" style="margin-top:12px"></div><div id="diag-scan"></div><button type="button" id="diag-copy" style="display:none;width:100%;min-height:46px;margin-top:14px;border:1.5px solid #c7d2fe;border-radius:14px;background:#fff;color:#4338ca;font-weight:700;cursor:pointer">📋 Copier le rapport</button>`;
   document.getElementById("diag-go").onclick = _diagRun;
   document.getElementById("diag-copy").onclick = function() {
     try {
@@ -6564,6 +6697,47 @@ function _diagRun() {
     } catch (e) {
     }
     add(idbOk && cacheOk ? libsOk || !_offCount() ? true : "warn" : false, "Mode hors ligne", (idbOk ? "stockage ✓" : "stockage ✗") + " · " + (cacheOk ? "cache ✓" : "cache ✗") + " · visionneuse PDF " + (libsOk ? "prête hors ligne ✓" : "pas encore mise de côté") + " · " + _offCount() + " document(s) enregistré(s)");
+    var pwa = [], man = null, manUrl = "";
+    try {
+      var ml = document.querySelector("link[rel=manifest]");
+      manUrl = ml ? ml.href : "";
+      var mr = yield fetch(manUrl);
+      if (!mr.ok) throw new Error("code " + mr.status);
+      man = yield mr.json();
+    } catch (e) {
+      pwa.push("manifeste illisible (" + (e && e.message || e) + ")");
+    }
+    if (man) {
+      if (!man.name && !man.short_name) pwa.push("nom absent");
+      if (!man.start_url) pwa.push("start_url absent");
+      if (["standalone", "fullscreen", "minimal-ui"].indexOf(man.display) === -1) pwa.push("display doit être « standalone »");
+      var icons = man.icons || [], has = function(sz) {
+        return icons.some(function(i) {
+          return String(i.sizes || "").split(" ").indexOf(sz) !== -1;
+        });
+      };
+      if (!has("192x192")) pwa.push("icône 192×192 absente");
+      if (!has("512x512")) pwa.push("icône 512×512 absente");
+      for (var ii = 0; ii < Math.min(icons.length, 3); ii++) {
+        try {
+          var ir = yield fetch(new URL(icons[ii].src, manUrl).href);
+          if (!ir.ok) pwa.push("icône introuvable : " + icons[ii].src + " (" + ir.status + ")");
+        } catch (e) {
+          pwa.push("icône illisible : " + icons[ii].src);
+        }
+      }
+    }
+    var reg = null;
+    try {
+      reg = navigator.serviceWorker && (yield navigator.serviceWorker.getRegistration());
+    } catch (e) {
+    }
+    if (!("serviceWorker" in navigator)) pwa.push("service worker non géré par ce navigateur");
+    else if (!reg) pwa.push("service worker non enregistré (sw.js introuvable ou en erreur)");
+    else if (!reg.active) pwa.push("service worker pas encore actif");
+    if (location.protocol !== "https:" && location.hostname !== "localhost" && location.protocol !== "file:") pwa.push("adresse non sécurisée (HTTPS requis)");
+    var ios = /iPad|iPhone|iPod/.test(navigator.userAgent);
+    add(pwa.length ? false : true, "Installation de l’application", pwa.length ? pwa.join(" · ") : "manifeste ✓ · icônes ✓ · service worker ✓ · " + (_nxIsStandalone() ? "déjà installée" : _nxPrompt ? "invitation d’installation prête" : ios ? "iPhone : installation manuelle via Partager → Sur l’écran d’accueil" : "invitation pas encore reçue du navigateur (normal si l’application est déjà installée)"));
     add(location.protocol === "file:" ? "warn" : true, "Publication", location.protocol === "file:" ? "ouverte depuis un fichier local : les liens et le QR ne marchent qu’en ligne" : "en ligne : " + location.origin);
     go.disabled = false;
     go.textContent = "↻ Relancer le diagnostic";
@@ -6886,7 +7060,13 @@ function _offSave(id, name, className) {
       err.code = j.code || "http" + r.status;
       throw err;
     }
-    var buf = yield r.arrayBuffer(), mime = r.headers.get("content-type") || "application/pdf";
+    var ct = r.headers.get("content-type") || "";
+    if (ct.indexOf("json") !== -1) {
+      var er2 = new Error("Le serveur IA n’est pas à jour : le mode hors ligne demande la dernière version de nexora-ai.js.");
+      er2.code = "worker-old";
+      throw er2;
+    }
+    var buf = yield r.arrayBuffer(), mime = ct || "application/pdf";
     var meta = { id, name, size: buf.byteLength, mime, className: className || "", savedAt: Date.now() };
     yield _offReq("files", "readwrite", function(st) {
       return st.put({ id, buf, mime });
@@ -7113,6 +7293,10 @@ function _offOpen(id, name) {
 }
 function _offToggle(btn, name, link) {
   return __async(this, null, function* () {
+    try {
+      link = decodeURIComponent(link);
+    } catch (e) {
+    }
     var id = _fileIdOf(link);
     if (!id) {
       showToast("Ce document ne peut pas être enregistré");
@@ -7692,9 +7876,14 @@ function openCourseSummaryAI(fileName, encLink) {
 function openExamCorrectionAI(fileName, encLink) {
   _aiAuto("correction", fileName, encLink);
 }
+function _encArg(t) {
+  return encodeURIComponent(String(t == null ? "" : t)).replace(/[!'()*~]/g, function(c) {
+    return "%" + c.charCodeAt(0).toString(16).toUpperCase();
+  });
+}
 function _fileItemHTML(f, idx) {
-  const encAI = encodeURIComponent(f.name);
-  const encLk = encodeURIComponent(f.link);
+  const encAI = _encArg(f.name);
+  const encLk = _encArg(f.link);
   const fid = _fileIdOf(f.link) || "";
   const shareBtn = `<button type="button" class="dl-btn" onclick="openDocShare(decodeURIComponent('${encAI}'),'${encLk}')" title="Partager"><span class="ic">🔗</span>Partager</button>`;
   const offOn = !!(fid && _off.ids[fid]);
@@ -7703,8 +7892,8 @@ function _fileItemHTML(f, idx) {
       <button type="button" class="dl-btn dl-btn-ai" onclick="openCourseTutor(decodeURIComponent('${encAI}'),'${encLk}')" title="Tuteur IA"><span class="ic">💬</span>Tuteur IA</button>
       <button type="button" class="dl-btn dl-btn-ai" onclick="openFlashcards(decodeURIComponent('${encAI}'),'${encLk}')" title="Fiches mémoire"><span class="ic">🧠</span>Fiches</button>` : _fileListMode === "eval" ? `<button type="button" class="dl-btn dl-btn-ai" onclick="openExamCorrectionAI(decodeURIComponent('${encAI}'),'${encLk}')" title="Correction IA"><span class="ic">🤖</span>Correction IA</button>
       <button type="button" class="dl-btn dl-btn-ai" onclick="openCopyCorrector(decodeURIComponent('${encAI}'),'${encLk}')" title="Corriger ma copie"><span class="ic">📷</span>Ma copie</button>` : "";
-  const enc = encodeURIComponent(f.link);
-  const encN = encodeURIComponent(f.name);
+  const enc = _encArg(f.link);
+  const encN = _encArg(f.name);
   const tag = f.tag ? `<span class="tag tag-${f.tag}">${f.tag === "new" ? "NOUVEAU" : "MAJ"}</span>` : "";
   const num = typeof idx === "number" ? `<span style="font-family:Space Mono,monospace;font-size:.65rem;color:var(--class-accent,var(--muted));font-weight:700;min-width:18px">${idx + 1}.</span>` : "";
   return `
@@ -9045,8 +9234,8 @@ function _showAdminContribs() {
       <div class="pc-sub">Par ${c.author}${c.school !== "—" ? " — " + c.school : ""}${c.comment ? "<br>💬 " + c.comment : ""}</div>
       ${showActions ? _contribExtra(c) : ""}
       <div style="display:flex;gap:8px;margin-bottom:${showActions ? "10" : "0"}px">
-        <button class="dl-btn" onclick="openFile('${encodeURIComponent(c.link)}')" title="Voir">↗</button>
-        <button class="dl-btn dl-btn-green" onclick="downloadFile('${encodeURIComponent(c.link)}')" title="Télécharger">⬇</button>
+        <button class="dl-btn" onclick="openFile('${_encArg(c.link)}')" title="Voir">↗</button>
+        <button class="dl-btn dl-btn-green" onclick="downloadFile('${_encArg(c.link)}')" title="Télécharger">⬇</button>
       </div>
       ${showActions ? `
       <div class="pc-actions">
@@ -9120,6 +9309,63 @@ function _rejectContrib(id) {
     _showAdminContribs();
   });
 }
+function _btnFail(name, e) {
+  var msg = String(e && e.message || e || "Erreur inconnue");
+  _nxLog(name, e);
+  var hint = /failed to fetch|network|réseau|injoignable|internet/i.test(msg) ? "Vérifie ta connexion Internet puis réessaie." : /quota/i.test(msg) ? "Le quota gratuit de l’IA est atteint pour aujourd’hui : réessaie demain." : "Réessaie dans un instant. Si le problème continue, utilise « Réparer l’application ».";
+  try {
+    _aiModal(
+      "⚠️ Cette action n’a pas abouti",
+      '<p style="margin:0 0 10px;font-size:.95rem;line-height:1.5">' + _escHtml(msg) + '</p><p style="margin:0 0 14px;font-size:.85rem;color:#64748b;line-height:1.5">' + hint + '</p><button type="button" onclick="__nxRepair()" style="width:100%;min-height:48px;border:1.5px solid #c7d2fe;border-radius:14px;background:#fff;color:#4338ca;font-weight:700;cursor:pointer">🧹 Réparer l’application</button>'
+    );
+  } catch (x) {
+    try {
+      showToast("⚠️ " + msg.slice(0, 90));
+    } catch (y) {
+    }
+  }
+}
+(function wrapButtons() {
+  [
+    "openFile",
+    "downloadFile",
+    "openDocShare",
+    "openCourseSummaryAI",
+    "openExamCorrectionAI",
+    "openCourseTutor",
+    "openFlashcards",
+    "openCopyCorrector",
+    "_offToggle",
+    "_showOfflineManager",
+    "_offDownloadClass",
+    "_offRemoveClass",
+    "_offWipe",
+    "_fcStartAll",
+    "_fcShowBadges",
+    "nxInstall",
+    "_showAdminDashboard",
+    "_showExamGenerator",
+    "_showAdminIndexer",
+    "_showDiagnostic",
+    "_showAdminConvert"
+  ].forEach(function(n) {
+    var f = window[n];
+    if (typeof f !== "function" || f.__wrapped) return;
+    var w = function() {
+      try {
+        var r = f.apply(this, arguments);
+        if (r && typeof r.then === "function") r.then(null, function(e) {
+          _btnFail(n, e);
+        });
+        return r;
+      } catch (e) {
+        _btnFail(n, e);
+      }
+    };
+    w.__wrapped = true;
+    window[n] = w;
+  });
+})();
 init();
 </script>
 
@@ -9246,12 +9492,18 @@ function toggleTheme() {
   const isDark = root.getAttribute("data-theme") === "dark";
   if (isDark) {
     root.removeAttribute("data-theme");
-    localStorage.setItem("nexora-theme", "light");
+    try {
+      localStorage.setItem("nexora-theme", "light");
+    } catch (e) {
+    }
     const b = document.getElementById("theme-toggle");
     if (b) b.textContent = "🌙";
   } else {
     root.setAttribute("data-theme", "dark");
-    localStorage.setItem("nexora-theme", "dark");
+    try {
+      localStorage.setItem("nexora-theme", "dark");
+    } catch (e) {
+    }
     const b = document.getElementById("theme-toggle");
     if (b) b.textContent = "☀️";
   }
