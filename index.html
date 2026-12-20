@@ -2979,7 +2979,7 @@ header,.bottom-nav,#nexora-ai-modal>div{-webkit-backdrop-filter:blur(12px)}
 </nav>
 
 <footer class="app-footer">
-  Préparé par <strong>ABANA JIMMY</strong> · v22 déc. 12 · <a href="#" id="nx-foot-install" onclick="nxInstall();return false" style="color:inherit;font-weight:700;text-decoration:none">📲 Installer</a>
+  Préparé par <strong>ABANA JIMMY</strong> · v23 déc. 15 · <a href="#" id="nx-foot-install" onclick="nxInstall();return false" style="color:inherit;font-weight:700;text-decoration:none">📲 Installer</a>
 </footer>
 
 <div class="toast" id="toast"></div>
@@ -4280,6 +4280,7 @@ function init() {
     });
     step("révision", _renderReviewCard);
     step("lien direct", _handleDeepLink);
+    step("suggestions", _sugFlush);
   });
 }
 function loadSavedContent() {
@@ -4943,55 +4944,82 @@ function openStudentSuggestion() {
   var subj = typeof SUBJECTS !== "undefined" && SUBJECTS[currentSubject] ? SUBJECTS[currentSubject] : { name: currentSubject || "" };
   var modal = document.createElement("div");
   modal.id = "student-suggest-modal";
-  modal.style.cssText = "position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:10050;display:flex;align-items:flex-end;justify-content:center;padding:12px";
+  modal.style.cssText = "position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(15,23,42,.55);z-index:10050;display:flex;align-items:flex-end;justify-content:center;padding:12px";
   modal.innerHTML = '<div style="background:#fff;width:100%;max-width:480px;border-radius:18px 18px 0 0;padding:20px 18px calc(18px + env(safe-area-inset-bottom,0));max-height:90vh;overflow:auto"><div style="font-weight:800;font-size:1.15rem;margin-bottom:4px">💡 Suggestion élève</div><p style="color:#64748b;font-size:.9rem;margin:0 0 12px">Classe : <b>' + (cls.name || "") + "</b> · Matière : <b>" + (subj.name || "") + `</b></p><label style="font-size:.8rem;font-weight:600;color:#334155">Ton prénom ou pseudo (facultatif)</label><input id="sug-name" type="text" placeholder="Ex: Awa" style="width:100%;margin:6px 0 12px;padding:12px;border:1px solid #e2e8f0;border-radius:12px;font-size:1rem"><label style="font-size:.8rem;font-weight:600;color:#334155">Ta remarque ou idée d’amélioration</label><textarea id="sug-text" rows="4" placeholder="Ex: Ajouter plus d’exercices corrigés…" style="width:100%;margin:6px 0 14px;padding:12px;border:1px solid #e2e8f0;border-radius:12px;font-size:1rem;resize:vertical"></textarea><div style="display:flex;gap:10px"><button type="button" onclick="document.getElementById('student-suggest-modal').remove()" style="flex:1;padding:14px;border-radius:12px;border:1px solid #e2e8f0;background:#fff;font-weight:700;cursor:pointer">Annuler</button><button type="button" onclick="submitStudentSuggestion()" style="flex:1;padding:14px;border-radius:12px;border:none;background:#4f46e5;color:#fff;font-weight:700;cursor:pointer">Envoyer</button></div></div>`;
   document.body.appendChild(modal);
   modal.addEventListener("click", function(e) {
     if (e.target === modal) modal.remove();
   });
 }
+var _SUG_Q = "nx_sug_queue_v1";
+function _sugQueue() {
+  try {
+    return JSON.parse(localStorage.getItem(_SUG_Q) || "[]");
+  } catch (e) {
+    return [];
+  }
+}
+function _sugQueueSet(a) {
+  try {
+    localStorage.setItem(_SUG_Q, JSON.stringify(a));
+  } catch (e) {
+  }
+}
+function _sugSend(entry) {
+  return __async(this, null, function* () {
+    if (typeof db === "undefined" || !db || typeof firebase === "undefined") throw new Error("Base de données indisponible");
+    yield db.collection("infoclasse").doc("suggestions").set({ items: firebase.firestore.FieldValue.arrayUnion(entry) }, { merge: true });
+  });
+}
+function _sugFlush() {
+  return __async(this, null, function* () {
+    var q = _sugQueue();
+    if (!q.length || navigator.onLine === false) return;
+    var rest = [];
+    for (var i = 0; i < q.length; i++) {
+      try {
+        yield _sugSend(q[i]);
+      } catch (e) {
+        rest.push(q[i]);
+      }
+    }
+    _sugQueueSet(rest);
+  });
+}
+window.addEventListener("online", function() {
+  _sugFlush();
+});
 function submitStudentSuggestion() {
   return __async(this, null, function* () {
     var textEl = document.getElementById("sug-text");
     var nameEl = document.getElementById("sug-name");
-    var text = textEl ? textEl.value.trim() : "";
-    var name = nameEl ? nameEl.value.trim() : "";
+    var text = textEl ? textEl.value.trim().slice(0, 1e3) : "";
+    var name = nameEl ? nameEl.value.trim().slice(0, 40) : "";
     if (!text) {
       showToast("Écris ta suggestion avant d’envoyer.");
       return;
     }
     var entry = {
-      id: "sug_" + Date.now(),
+      id: "sug_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
       classId: currentClass || "",
       subjectId: currentSubject || "",
       name: name || "Anonyme",
       text,
-      createdAt: (/* @__PURE__ */ new Date()).toISOString(),
-      status: "new"
+      createdAt: (/* @__PURE__ */ new Date()).toISOString()
     };
+    var m = document.getElementById("student-suggest-modal");
     try {
-      var list = [];
-      try {
-        var doc = yield _nxGetDoc("suggestions");
-        if (doc.exists && doc.data().payload) list = JSON.parse(doc.data().payload);
-      } catch (e) {
-      }
-      list.unshift(entry);
-      if (typeof db !== "undefined" && db.collection) {
-        yield db.collection("infoclasse").doc("suggestions").set({ payload: JSON.stringify(list) });
-      } else {
-        try {
-          localStorage.setItem("nexora_suggestions", JSON.stringify(list));
-        } catch (e) {
-        }
-      }
+      if (navigator.onLine === false) throw new Error("hors ligne");
+      yield _sugSend(entry);
       showToast("✅ Merci ! Ta suggestion a été envoyée.");
-      var m = document.getElementById("student-suggest-modal");
-      if (m) m.remove();
     } catch (e) {
-      console.error(e);
-      showToast("❌ Impossible d’envoyer. Réessaie plus tard.");
+      var q = _sugQueue();
+      q.push(entry);
+      _sugQueueSet(q);
+      _nxLog("suggestion", e);
+      showToast("📥 Suggestion gardée sur ton téléphone : elle sera envoyée dès que possible.");
     }
+    if (m) m.remove();
   });
 }
 let _fileListMode = "";
@@ -7450,6 +7478,117 @@ function _offWipe() {
     _offRefresh();
   });
 }
+var _sugFilter = "todo";
+function _sugLoad() {
+  return __async(this, null, function* () {
+    var items = [], state = { done: {}, deleted: {} };
+    var d = yield db.collection("infoclasse").doc("suggestions").get();
+    if (d.exists) {
+      var x = d.data() || {};
+      if (Array.isArray(x.items)) items = items.concat(x.items);
+      if (x.payload) {
+        try {
+          var old = JSON.parse(x.payload);
+          if (Array.isArray(old)) items = items.concat(old);
+        } catch (e) {
+        }
+      }
+    }
+    try {
+      var st = yield db.collection("infoclasse").doc("suggestions_state").get();
+      if (st.exists) {
+        var sd = st.data() || {};
+        state.done = sd.done || {};
+        state.deleted = sd.deleted || {};
+      }
+    } catch (e) {
+    }
+    var seen = {};
+    items = items.filter(function(it) {
+      if (!it || !it.id || seen[it.id] || state.deleted[it.id]) return false;
+      seen[it.id] = 1;
+      return true;
+    });
+    items.sort(function(a, b) {
+      return String(b.createdAt || "").localeCompare(String(a.createdAt || ""));
+    });
+    return { items, state };
+  });
+}
+function _sugRefreshBadge() {
+  var b = document.getElementById("adm-sug-btn");
+  if (!b || typeof db === "undefined" || !db) return;
+  _sugLoad().then(function(r) {
+    var n = r.items.filter(function(i) {
+      return !r.state.done[i.id];
+    }).length;
+    b.innerHTML = "💡 Suggestions des élèves" + (n ? ' <span style="background:#ef4444;color:#fff;border-radius:10px;padding:1px 8px;font-size:.78rem;margin-left:4px">' + n + "</span>" : "");
+  }).catch(function() {
+  });
+}
+function _showAdminSuggestions(filter) {
+  return __async(this, null, function* () {
+    if (filter) _sugFilter = filter;
+    var panel = document.getElementById("admin-panel-view"), esc = _escHtml;
+    panel.innerHTML = '<button type="button" onclick="_showAdminPanel()" style="min-height:44px;border:0;background:none;color:#4338ca;font-weight:700;cursor:pointer;padding:0 4px">← Retour</button><h2 style="font-family:Syne,sans-serif;font-size:1.2rem;font-weight:800;margin:4px 0 8px">💡 Suggestions des élèves</h2><p style="color:#64748b;font-size:.85rem">⏳ Chargement…</p>';
+    var r;
+    try {
+      r = yield _sugLoad();
+    } catch (e) {
+      panel.innerHTML += '<p style="color:#b91c1c;font-size:.88rem">⚠️ Lecture impossible : ' + esc(e && e.message || e) + "<br>Vérifie les règles Firestore (lecture autorisée sur infoclasse/suggestions).</p>";
+      return;
+    }
+    var all = r.items, todo = all.filter(function(i) {
+      return !r.state.done[i.id];
+    }), done = all.filter(function(i) {
+      return r.state.done[i.id];
+    });
+    var list = _sugFilter === "done" ? done : _sugFilter === "all" ? all : todo;
+    var chip = function(k, l, n) {
+      var on = _sugFilter === k;
+      return `<button type="button" onclick="_showAdminSuggestions('` + k + `')" style="min-height:40px;padding:0 14px;border-radius:20px;border:1.5px solid #c7d2fe;background:` + (on ? "#4f46e5" : "#fff") + ";color:" + (on ? "#fff" : "#4338ca") + ';font-weight:700;font-size:.85rem;cursor:pointer;white-space:nowrap">' + l + " (" + n + ")</button>";
+    };
+    var html = '<button type="button" onclick="_showAdminPanel()" style="min-height:44px;border:0;background:none;color:#4338ca;font-weight:700;cursor:pointer;padding:0 4px">← Retour</button><h2 style="font-family:Syne,sans-serif;font-size:1.2rem;font-weight:800;margin:4px 0 10px">💡 Suggestions des élèves</h2><div style="display:flex;gap:8px;overflow-x:auto;padding-bottom:6px">' + chip("todo", "À traiter", todo.length) + chip("done", "Traitées", done.length) + chip("all", "Toutes", all.length) + "</div>";
+    if (!list.length) html += '<div style="text-align:center;padding:40px 10px;color:#64748b"><div style="font-size:2rem">📭</div><p>' + (all.length ? "Rien dans cette liste." : "Aucune suggestion pour le moment.") + "</p></div>";
+    html += list.map(function(it) {
+      var cls = (CLASSES.find(function(c) {
+        return c.id === it.classId;
+      }) || {}).name || it.classId || "—";
+      var subj = it.subjectId ? _dashSubj(it.subjectId) : "";
+      var dt = it.createdAt ? new Date(it.createdAt).toLocaleString("fr-FR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+      var isDone = !!r.state.done[it.id], idj = esc(it.id);
+      return '<div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px;margin-top:12px;' + (isDone ? "opacity:.75" : "") + '"><div style="display:flex;justify-content:space-between;gap:8px;font-size:.76rem;color:#64748b"><span>' + esc(cls) + (subj ? " · " + esc(subj) : "") + "</span><span>" + esc(dt) + '</span></div><div style="font-weight:700;font-size:.86rem;margin:6px 0 2px">' + esc(it.name || "Anonyme") + '</div><div style="font-size:.95rem;line-height:1.5;white-space:pre-wrap;word-break:break-word">' + esc(it.text) + `</div><div style="display:flex;gap:8px;margin-top:12px"><button type="button" onclick="_sugMark('` + idj + "'," + (isDone ? "false" : "true") + ')" style="flex:1;min-height:44px;border:0;border-radius:10px;background:' + (isDone ? "#e2e8f0" : "#16a34a") + ";color:" + (isDone ? "#334155" : "#fff") + ';font-weight:700;cursor:pointer">' + (isDone ? "↩ Rouvrir" : "✅ Marquer traitée") + `</button><button type="button" onclick="_sugDelete('` + idj + `')" aria-label="Supprimer" style="min-width:48px;min-height:44px;border:1.5px solid #fca5a5;border-radius:10px;background:#fff;color:#dc2626;cursor:pointer">🗑</button></div></div>`;
+    }).join("");
+    panel.innerHTML = html;
+  });
+}
+function _sugMark(id, done) {
+  return __async(this, null, function* () {
+    try {
+      var v = done ? true : firebase.firestore.FieldValue.delete(), o = {};
+      o[id] = v;
+      yield db.collection("infoclasse").doc("suggestions_state").set({ done: o }, { merge: true });
+    } catch (e) {
+      showToast("❌ " + (e && e.message || e));
+      return;
+    }
+    _showAdminSuggestions();
+  });
+}
+function _sugDelete(id) {
+  return __async(this, null, function* () {
+    if (!confirm("Supprimer définitivement cette suggestion ?")) return;
+    try {
+      var o = {};
+      o[id] = true;
+      yield db.collection("infoclasse").doc("suggestions_state").set({ deleted: o }, { merge: true });
+    } catch (e) {
+      showToast("❌ " + (e && e.message || e));
+      return;
+    }
+    _showAdminSuggestions();
+  });
+}
 function _aiAuto(mode, fileName, encLink) {
   var isCorr = mode === "correction";
   var cls = (typeof CLASSES !== "undefined" && CLASSES.find ? CLASSES.find(function(c) {
@@ -8229,6 +8368,7 @@ function _showAdminPanel() {
     <p style="font-size:.75rem;color:var(--muted);margin-bottom:16px">Classes, matières et sous-menus</p>
     <div class="divider"></div>
     <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px">
+      <button id="adm-sug-btn" onclick="_showAdminSuggestions()" style="width:100%;padding:12px;border-radius:12px;border:0;background:#f59e0b;color:#fff;font-weight:700;font-size:.9rem;cursor:pointer;font-family:'Outfit',sans-serif">💡 Suggestions des élèves</button>
       <button onclick="_showAdminDashboard()" style="width:100%;padding:12px;border-radius:12px;border:0;background:#4f46e5;color:#fff;font-weight:700;font-size:.9rem;cursor:pointer;font-family:'Outfit',sans-serif">📊 Tableau de bord</button>
       <button onclick="_showDiagnostic()" style="width:100%;padding:12px;border-radius:12px;border:1.5px solid #4f46e5;background:#fff;color:#4f46e5;font-weight:700;font-size:.9rem;cursor:pointer;font-family:'Outfit',sans-serif">🩺 Diagnostic de l’application</button>
       <button onclick="_showAdminConvert()" style="width:100%;padding:12px;border-radius:12px;border:1.5px solid #4f46e5;background:#fff;color:#4f46e5;font-weight:700;font-size:.9rem;cursor:pointer;font-family:'Outfit',sans-serif">🔄 Convertir les documents Word en PDF</button>
@@ -8257,6 +8397,10 @@ function _showAdminPanel() {
       Matières → sous-menus (séquences) → fichiers par classe.<br>
       Les changements sont enregistrés en ligne (Firebase).
     </div>`;
+    try {
+      _sugRefreshBadge();
+    } catch (e) {
+    }
   });
 }
 function _slugifyId(str) {
