@@ -262,13 +262,16 @@ async function callGemini(env, key, body) {
     if (res.ok) return { ok: true, status: res.status, data, model };
     last = { ok: false, status: res.status, data, model };
     const quota = res.status === 429 || res.status === 503 || /quota|exhausted|overloaded|unavailable/i.test((data.error && data.error.message) || '');
-    const missing = res.status === 404 && i > 0;       // modèle de secours mal écrit : on passe au suivant
+    const missing = res.status === 404;                 // modèle retiré ou mal écrit : on passe au suivant
     if (!quota && !missing) break;                       // autre erreur (clé, requête) : inutile d'essayer un autre modèle
   }
   return last || { ok: false, status: 0, data: { error: { message: 'aucun modèle configuré' } }, model: '' };
 }
 function geminiError(r) {
   const msg = (r.data && r.data.error && r.data.error.message) || String(r.status);
+  if (r.status === 400 && /api key|api_key/i.test(msg)) return '🔑 La clé Gemini est invalide ou expirée. Crée une nouvelle clé dans Google AI Studio puis remplace le secret GEMINI_API_KEY dans Cloudflare.';
+  if (r.status === 401 || r.status === 403) return '🔑 Google refuse la clé Gemini (désactivée, restreinte ou API non activée). Crée une nouvelle clé dans Google AI Studio et remplace le secret GEMINI_API_KEY dans Cloudflare. Détail : ' + msg.slice(0, 120);
+  if (r.status === 404) return 'Modèle Gemini introuvable : corrige les variables MODEL / MODEL_FALLBACKS dans Cloudflare. Détail : ' + msg.slice(0, 120);
   if (r.status === 429 || /quota|exhausted/i.test(msg)) return '⏳ Le quota gratuit de l’IA est épuisé pour aujourd’hui. Il se renouvelle chaque jour vers 8 h–9 h (heure du Cameroun). Réessaie plus tard.';
   if (r.status === 503 || /overloaded|unavailable/i.test(msg)) return 'Le service de l’IA est surchargé. Réessaie dans une minute.';
   return 'Erreur du service IA : ' + msg.slice(0, 200);
@@ -447,9 +450,23 @@ async function handle(request, env) {
     if (mode === 'ping') {
       const ipp = request.headers.get('CF-Connecting-IP') || 'inconnu';
       if (rateLimited('ping:' + ipp, 15)) return json(env, { error: 'Trop de tests. Réessaie dans quelques minutes.' }, 429, request);
-      const pr = await callGemini(env, KEY, { contents: [{ role: 'user', parts: [{ text: 'Réponds uniquement par le mot : OK' }] }], generationConfig: { maxOutputTokens: 30 } });
-      if (!pr.ok) return json(env, { error: geminiError(pr) + ' (modèles essayés : ' + modelChain(env).join(', ') + ')' }, pr.status === 429 ? 429 : 502, request);
-      return json(env, { text: 'OK · modèle utilisé : ' + pr.model + (modelChain(env).length > 1 ? ' (secours : ' + modelChain(env).slice(1).join(', ') + ')' : ' · aucun modèle de secours configuré') }, 200, request);
+      const lines = [];
+      let okModel = '';
+      for (const m of modelChain(env)) {
+        let res, data = {};
+        try {
+          res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': KEY }, body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Réponds uniquement par le mot : OK' }] }], generationConfig: { maxOutputTokens: 30 } }) });
+          try { data = await res.json(); } catch (e) {}
+        } catch (e) { lines.push(m + ' : serveur Google injoignable'); continue; }
+        if (res.ok) { lines.push(m + ' : ✅ fonctionne'); if (!okModel) okModel = m; continue; }
+        const em = (data.error && data.error.message) || '';
+        lines.push(m + ' : ' + (res.status === 429 || /quota|exhausted/i.test(em) ? '⏳ quota du jour épuisé' : res.status === 404 ? '❌ modèle introuvable' : (res.status === 400 && /api key/i.test(em)) || res.status === 401 || res.status === 403 ? '🔑 clé refusée' : '❌ erreur ' + res.status + ' ' + em.slice(0, 60)));
+      }
+      if (!okModel) {
+        const allQuota = lines.every((l) => /quota/.test(l));
+        return json(env, { error: (allQuota ? '⏳ Tous les modèles ont épuisé leur quota gratuit du jour (renouvellement vers 8 h–9 h, heure du Cameroun). ' : '') + 'Détail par modèle → ' + lines.join(' · ') }, allQuota ? 429 : 502, request);
+      }
+      return json(env, { text: 'OK · ' + lines.join(' · ') }, 200, request);
     }
     if (mode === 'probe') {
       const ipq = request.headers.get('CF-Connecting-IP') || 'inconnu';
