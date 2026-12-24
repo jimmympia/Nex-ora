@@ -2759,6 +2759,7 @@ header,.bottom-nav,#nexora-ai-modal>div{-webkit-backdrop-filter:blur(12px)}
   </div>
   <div id="nx-review-card"></div>
   <div id="nx-offline-card"></div>
+  <div id="nx-sug-reply-card"></div>
   <div id="nx-install"><div style="font-size:1.8rem">📲</div><div class="t"><b>Installer NEXORA</b>Ouvre l'application d'un seul toucher, même sans Internet.</div><button class="go" type="button" onclick="nxInstall()">Installer</button><button class="x" type="button" onclick="nxInstallDismiss()" aria-label="Fermer">✕</button></div>
 
   <div class="section-title">Choisir un niveau</div>
@@ -2979,7 +2980,7 @@ header,.bottom-nav,#nexora-ai-modal>div{-webkit-backdrop-filter:blur(12px)}
 </nav>
 
 <footer class="app-footer">
-  Préparé par <strong>ABANA JIMMY</strong> · v23 déc. 15 · <a href="#" id="nx-foot-install" onclick="nxInstall();return false" style="color:inherit;font-weight:700;text-decoration:none">📲 Installer</a>
+  Préparé par <strong>ABANA JIMMY</strong> · v24 déc. 23 · <a href="#" id="nx-foot-install" onclick="nxInstall();return false" style="color:inherit;font-weight:700;text-decoration:none">📲 Installer</a>
 </footer>
 
 <div class="toast" id="toast"></div>
@@ -4281,6 +4282,7 @@ function init() {
     step("révision", _renderReviewCard);
     step("lien direct", _handleDeepLink);
     step("suggestions", _sugFlush);
+    step("réponses", _sugCheckReplies);
   });
 }
 function loadSavedContent() {
@@ -4945,11 +4947,12 @@ function openStudentSuggestion() {
   var modal = document.createElement("div");
   modal.id = "student-suggest-modal";
   modal.style.cssText = "position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(15,23,42,.55);z-index:10050;display:flex;align-items:flex-end;justify-content:center;padding:12px";
-  modal.innerHTML = '<div style="background:#fff;width:100%;max-width:480px;border-radius:18px 18px 0 0;padding:20px 18px calc(18px + env(safe-area-inset-bottom,0));max-height:90vh;overflow:auto"><div style="font-weight:800;font-size:1.15rem;margin-bottom:4px">💡 Suggestion élève</div><p style="color:#64748b;font-size:.9rem;margin:0 0 12px">Classe : <b>' + (cls.name || "") + "</b> · Matière : <b>" + (subj.name || "") + `</b></p><label style="font-size:.8rem;font-weight:600;color:#334155">Ton prénom ou pseudo (facultatif)</label><input id="sug-name" type="text" placeholder="Ex: Awa" style="width:100%;margin:6px 0 12px;padding:12px;border:1px solid #e2e8f0;border-radius:12px;font-size:1rem"><label style="font-size:.8rem;font-weight:600;color:#334155">Ta remarque ou idée d’amélioration</label><textarea id="sug-text" rows="4" placeholder="Ex: Ajouter plus d’exercices corrigés…" style="width:100%;margin:6px 0 14px;padding:12px;border:1px solid #e2e8f0;border-radius:12px;font-size:1rem;resize:vertical"></textarea><div style="display:flex;gap:10px"><button type="button" onclick="document.getElementById('student-suggest-modal').remove()" style="flex:1;padding:14px;border-radius:12px;border:1px solid #e2e8f0;background:#fff;font-weight:700;cursor:pointer">Annuler</button><button type="button" onclick="submitStudentSuggestion()" style="flex:1;padding:14px;border-radius:12px;border:none;background:#4f46e5;color:#fff;font-weight:700;cursor:pointer">Envoyer</button></div></div>`;
+  modal.innerHTML = '<div style="background:#fff;width:100%;max-width:480px;border-radius:18px 18px 0 0;padding:20px 18px calc(18px + env(safe-area-inset-bottom,0));max-height:90vh;overflow:auto"><div style="font-weight:800;font-size:1.15rem;margin-bottom:4px">💡 Suggestion élève</div><p style="color:#64748b;font-size:.9rem;margin:0 0 12px">Classe : <b>' + (cls.name || "") + "</b> · Matière : <b>" + (subj.name || "") + `</b></p><div id="sug-replies"></div><label style="font-size:.8rem;font-weight:600;color:#334155">Ton prénom ou pseudo (facultatif)</label><input id="sug-name" type="text" placeholder="Ex: Awa" style="width:100%;margin:6px 0 12px;padding:12px;border:1px solid #e2e8f0;border-radius:12px;font-size:1rem"><label style="font-size:.8rem;font-weight:600;color:#334155">Ta remarque ou idée d’amélioration</label><textarea id="sug-text" rows="4" placeholder="Ex: Ajouter plus d’exercices corrigés…" style="width:100%;margin:6px 0 14px;padding:12px;border:1px solid #e2e8f0;border-radius:12px;font-size:1rem;resize:vertical"></textarea><div style="display:flex;gap:10px"><button type="button" onclick="document.getElementById('student-suggest-modal').remove()" style="flex:1;padding:14px;border-radius:12px;border:1px solid #e2e8f0;background:#fff;font-weight:700;cursor:pointer">Annuler</button><button type="button" onclick="submitStudentSuggestion()" style="flex:1;padding:14px;border-radius:12px;border:none;background:#4f46e5;color:#fff;font-weight:700;cursor:pointer">Envoyer</button></div></div>`;
   document.body.appendChild(modal);
   modal.addEventListener("click", function(e) {
     if (e.target === modal) modal.remove();
   });
+  _sugRenderModalReplies();
 }
 var _SUG_Q = "nx_sug_queue_v1";
 function _sugQueue() {
@@ -4989,6 +4992,112 @@ function _sugFlush() {
 window.addEventListener("online", function() {
   _sugFlush();
 });
+var _MYS = "nx_my_sugs_v1", _SEENS = "nx_sug_seen_v1";
+window._sugRep = {};
+function _lsJ(k, d) {
+  try {
+    var v = JSON.parse(localStorage.getItem(k));
+    return v == null ? d : v;
+  } catch (e) {
+    return d;
+  }
+}
+function _lsPut(k, v) {
+  try {
+    localStorage.setItem(k, JSON.stringify(v));
+  } catch (e) {
+  }
+}
+function _mySugs() {
+  return _lsJ(_MYS, []);
+}
+function _mySugsAdd(e) {
+  var a = _mySugs().filter(function(x) {
+    return x.id !== e.id;
+  });
+  a.unshift({ id: e.id, text: String(e.text).slice(0, 300), at: e.createdAt });
+  _lsPut(_MYS, a.slice(0, 30));
+}
+function _sugFetchReplies() {
+  return __async(this, null, function* () {
+    if (typeof db === "undefined" || !db) return {};
+    var st = yield db.collection("infoclasse").doc("suggestions_state").get();
+    var d = st.exists ? st.data() || {} : {};
+    window._sugRep = d.replies || {};
+    return window._sugRep;
+  });
+}
+function _sugCheckReplies() {
+  return __async(this, null, function* () {
+    try {
+      if (navigator.onLine !== false && _mySugs().length) yield _sugFetchReplies();
+    } catch (e) {
+    }
+    _renderSugReplyCard();
+  });
+}
+window.addEventListener("online", function() {
+  _sugCheckReplies();
+});
+function _renderSugReplyCard() {
+  var box = document.getElementById("nx-sug-reply-card");
+  if (!box) return;
+  var seen = _lsJ(_SEENS, {}), rep = window._sugRep || {}, esc = _escHtml;
+  var news = _mySugs().filter(function(s) {
+    return rep[s.id] && !seen[s.id];
+  });
+  box.innerHTML = news.map(function(s) {
+    return '<div style="margin:12px 16px;background:#ecfdf5;border:1.5px solid #86efac;border-radius:16px;padding:14px"><b style="color:#14532d;font-size:.95rem">💬 L’enseignant a répondu à ta suggestion</b><div style="font-size:.8rem;color:#64748b;margin:6px 0">Ta suggestion : « ' + esc(s.text.slice(0, 120)) + (s.text.length > 120 ? "…" : "") + ' »</div><div style="font-size:.92rem;line-height:1.5;color:#0f172a;white-space:pre-wrap;word-break:break-word">' + esc(rep[s.id].text) + `</div><button type="button" onclick="_sugSeen('` + esc(s.id) + `')" style="margin-top:10px;min-height:44px;width:100%;border:0;border-radius:12px;background:#15803d;color:#fff;font-weight:700;cursor:pointer">👍 Merci, j’ai lu</button></div>`;
+  }).join("");
+}
+function _sugSeen(id) {
+  var s = _lsJ(_SEENS, {});
+  s[id] = 1;
+  _lsPut(_SEENS, s);
+  _renderSugReplyCard();
+}
+function _sugRenderModalReplies() {
+  return __async(this, null, function* () {
+    var box = document.getElementById("sug-replies");
+    if (!box) return;
+    try {
+      if (navigator.onLine !== false) yield _sugFetchReplies();
+    } catch (e) {
+    }
+    var rep = window._sugRep || {}, esc = _escHtml, mine = _mySugs(), seen = _lsJ(_SEENS, {});
+    var mineR = mine.filter(function(m) {
+      return rep[m.id];
+    });
+    var pub = Object.keys(rep).filter(function(k) {
+      return rep[k].pub && !mine.some(function(m) {
+        return m.id === k;
+      });
+    }).sort(function(a, b) {
+      return String(rep[b].at || "").localeCompare(String(rep[a].at || ""));
+    }).slice(0, 5);
+    if (!mineR.length && !pub.length) {
+      box.innerHTML = "";
+      return;
+    }
+    var item = function(q, r, who) {
+      return '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:10px 12px;margin-top:8px"><div style="font-size:.74rem;color:#64748b">' + who + " : « " + esc(String(q).slice(0, 140)) + ' »</div><div style="font-size:.9rem;line-height:1.5;margin-top:4px;white-space:pre-wrap;word-break:break-word">💬 ' + esc(r.text) + "</div></div>";
+    };
+    box.innerHTML = '<div style="font-weight:800;font-size:.95rem;margin:0 0 2px">💬 Réponses de l’enseignant</div>' + mineR.map(function(m) {
+      _sugSeenQuiet(m.id);
+      return item(m.text, rep[m.id], "Ta suggestion");
+    }).join("") + pub.map(function(k) {
+      return item(rep[k].q || "", rep[k], "Question d’un élève");
+    }).join("") + '<div style="height:1px;background:#e2e8f0;margin:14px 0 12px"></div>';
+  });
+}
+function _sugSeenQuiet(id) {
+  var s = _lsJ(_SEENS, {});
+  if (!s[id]) {
+    s[id] = 1;
+    _lsPut(_SEENS, s);
+    _renderSugReplyCard();
+  }
+}
 function submitStudentSuggestion() {
   return __async(this, null, function* () {
     var textEl = document.getElementById("sug-text");
@@ -5008,6 +5117,7 @@ function submitStudentSuggestion() {
       createdAt: (/* @__PURE__ */ new Date()).toISOString()
     };
     var m = document.getElementById("student-suggest-modal");
+    _mySugsAdd(entry);
     try {
       if (navigator.onLine === false) throw new Error("hors ligne");
       yield _sugSend(entry);
@@ -7494,12 +7604,14 @@ function _sugLoad() {
         }
       }
     }
+    state.replies = {};
     try {
       var st = yield db.collection("infoclasse").doc("suggestions_state").get();
       if (st.exists) {
         var sd = st.data() || {};
         state.done = sd.done || {};
         state.deleted = sd.deleted || {};
+        state.replies = sd.replies || {};
       }
     } catch (e) {
     }
@@ -7511,6 +7623,10 @@ function _sugLoad() {
     });
     items.sort(function(a, b) {
       return String(b.createdAt || "").localeCompare(String(a.createdAt || ""));
+    });
+    window._sugById = {};
+    items.forEach(function(i) {
+      window._sugById[i.id] = i;
     });
     return { items, state };
   });
@@ -7538,6 +7654,7 @@ function _showAdminSuggestions(filter) {
       panel.innerHTML += '<p style="color:#b91c1c;font-size:.88rem">⚠️ Lecture impossible : ' + esc(e && e.message || e) + "<br>Vérifie les règles Firestore (lecture autorisée sur infoclasse/suggestions).</p>";
       return;
     }
+    window._sugStateReplies = r.state.replies;
     var all = r.items, todo = all.filter(function(i) {
       return !r.state.done[i.id];
     }), done = all.filter(function(i) {
@@ -7556,10 +7673,52 @@ function _showAdminSuggestions(filter) {
       }) || {}).name || it.classId || "—";
       var subj = it.subjectId ? _dashSubj(it.subjectId) : "";
       var dt = it.createdAt ? new Date(it.createdAt).toLocaleString("fr-FR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
-      var isDone = !!r.state.done[it.id], idj = esc(it.id);
-      return '<div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px;margin-top:12px;' + (isDone ? "opacity:.75" : "") + '"><div style="display:flex;justify-content:space-between;gap:8px;font-size:.76rem;color:#64748b"><span>' + esc(cls) + (subj ? " · " + esc(subj) : "") + "</span><span>" + esc(dt) + '</span></div><div style="font-weight:700;font-size:.86rem;margin:6px 0 2px">' + esc(it.name || "Anonyme") + '</div><div style="font-size:.95rem;line-height:1.5;white-space:pre-wrap;word-break:break-word">' + esc(it.text) + `</div><div style="display:flex;gap:8px;margin-top:12px"><button type="button" onclick="_sugMark('` + idj + "'," + (isDone ? "false" : "true") + ')" style="flex:1;min-height:44px;border:0;border-radius:10px;background:' + (isDone ? "#e2e8f0" : "#16a34a") + ";color:" + (isDone ? "#334155" : "#fff") + ';font-weight:700;cursor:pointer">' + (isDone ? "↩ Rouvrir" : "✅ Marquer traitée") + `</button><button type="button" onclick="_sugDelete('` + idj + `')" aria-label="Supprimer" style="min-width:48px;min-height:44px;border:1.5px solid #fca5a5;border-radius:10px;background:#fff;color:#dc2626;cursor:pointer">🗑</button></div></div>`;
+      var isDone = !!r.state.done[it.id], idj = esc(it.id), rp = r.state.replies[it.id];
+      return '<div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px;margin-top:12px;' + (isDone ? "opacity:.75" : "") + '"><div style="display:flex;justify-content:space-between;gap:8px;font-size:.76rem;color:#64748b"><span>' + esc(cls) + (subj ? " · " + esc(subj) : "") + "</span><span>" + esc(dt) + '</span></div><div style="font-weight:700;font-size:.86rem;margin:6px 0 2px">' + esc(it.name || "Anonyme") + '</div><div style="font-size:.95rem;line-height:1.5;white-space:pre-wrap;word-break:break-word">' + esc(it.text) + "</div>" + (rp ? '<div style="background:#ecfdf5;border:1px solid #86efac;border-radius:10px;padding:10px 12px;margin-top:10px;font-size:.88rem;line-height:1.5"><b style="color:#14532d;font-size:.78rem">💬 Ta réponse · ' + (rp.pub ? "visible par tous les élèves" : "visible par cet élève seulement") + '</b><div style="margin-top:4px;white-space:pre-wrap;word-break:break-word">' + esc(rp.text) + "</div></div>" : "") + '<div id="rc-' + idj + `"></div><div style="display:flex;gap:8px;margin-top:12px"><button type="button" onclick="_sugReplyOpen('` + idj + `')" style="flex:1;min-height:44px;border:1.5px solid #c7d2fe;border-radius:10px;background:#eef2ff;color:#4338ca;font-weight:700;cursor:pointer">` + (rp ? "✏️ Modifier la réponse" : "💬 Répondre") + `</button></div><div style="display:flex;gap:8px;margin-top:8px"><button type="button" onclick="_sugMark('` + idj + "'," + (isDone ? "false" : "true") + ')" style="flex:1;min-height:44px;border:0;border-radius:10px;background:' + (isDone ? "#e2e8f0" : "#16a34a") + ";color:" + (isDone ? "#334155" : "#fff") + ';font-weight:700;cursor:pointer">' + (isDone ? "↩ Rouvrir" : "✅ Marquer traitée") + `</button><button type="button" onclick="_sugDelete('` + idj + `')" aria-label="Supprimer" style="min-width:48px;min-height:44px;border:1.5px solid #fca5a5;border-radius:10px;background:#fff;color:#dc2626;cursor:pointer">🗑</button></div></div>`;
     }).join("");
     panel.innerHTML = html;
+  });
+}
+function _sugReplyOpen(id) {
+  var box = document.getElementById("rc-" + id);
+  if (!box) return;
+  var rp = (window._sugStateReplies || {})[id] || {}, esc = _escHtml;
+  box.innerHTML = '<div style="margin-top:10px;border:1.5px solid #c7d2fe;border-radius:12px;padding:10px;background:#f8fafc"><textarea id="rt-' + id + '" rows="4" maxlength="800" placeholder="Ta réponse à l’élève…" style="width:100%;box-sizing:border-box;padding:10px;border:1.5px solid #c7d2fe;border-radius:10px;font:inherit;font-size:.95rem;resize:vertical">' + esc(rp.text || "") + '</textarea><label style="display:flex;align-items:flex-start;gap:8px;margin:10px 0;font-size:.82rem;line-height:1.4;cursor:pointer"><input type="checkbox" id="rp-' + id + '"' + (rp.pub ? " checked" : "") + ` style="width:20px;height:20px;margin-top:1px"><span><b>Visible par tous les élèves</b> (la suggestion, sans le nom, et ta réponse seront affichées à tous). Sinon, seul l’élève qui l’a envoyée la verra, sur son téléphone.</span></label><div style="display:flex;gap:8px"><button type="button" onclick="_sugReplySend('` + id + `')" style="flex:1;min-height:46px;border:0;border-radius:10px;background:#4f46e5;color:#fff;font-weight:700;cursor:pointer">📤 Envoyer la réponse</button>` + (rp.text ? `<button type="button" onclick="_sugReplyDelete('` + id + `')" aria-label="Supprimer la réponse" style="min-width:48px;min-height:46px;border:1.5px solid #fca5a5;border-radius:10px;background:#fff;color:#dc2626;cursor:pointer">🗑</button>` : "") + "</div></div>";
+  var t = document.getElementById("rt-" + id);
+  if (t) t.focus();
+}
+function _sugReplySend(id) {
+  return __async(this, null, function* () {
+    var t = document.getElementById("rt-" + id), pub = document.getElementById("rp-" + id), text = t ? t.value.trim().slice(0, 800) : "";
+    if (!text) {
+      showToast("Écris ta réponse avant d’envoyer.");
+      return;
+    }
+    var it = (window._sugById || {})[id] || {}, rp = {}, dn = {};
+    rp[id] = { text, at: (/* @__PURE__ */ new Date()).toISOString(), pub: !!(pub && pub.checked), q: String(it.text || "").slice(0, 200) };
+    dn[id] = true;
+    try {
+      yield db.collection("infoclasse").doc("suggestions_state").set({ replies: rp, done: dn }, { merge: true });
+    } catch (e) {
+      showToast("❌ " + (e && e.message || e));
+      return;
+    }
+    showToast("✅ Réponse envoyée");
+    _showAdminSuggestions();
+  });
+}
+function _sugReplyDelete(id) {
+  return __async(this, null, function* () {
+    if (!confirm("Supprimer cette réponse ?")) return;
+    var rp = {};
+    rp[id] = firebase.firestore.FieldValue.delete();
+    try {
+      yield db.collection("infoclasse").doc("suggestions_state").set({ replies: rp }, { merge: true });
+    } catch (e) {
+      showToast("❌ " + (e && e.message || e));
+      return;
+    }
+    _showAdminSuggestions();
   });
 }
 function _sugMark(id, done) {
